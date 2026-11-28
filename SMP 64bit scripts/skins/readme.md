@@ -107,7 +107,7 @@ Place your custom images in the scripts/VolumeKnob folder.
 </details>
 
 <details>
-<summary><strong>PanelArt</strong> — Updated 28 Nov 2026 v5.0</summary>
+<summary><strong>PanelArt</strong> — Updated 28 Nov 2026 v5.1</summary>
 
 ### Update Overview
 Major Rewrite. Bezel and Overlay support. bug fix
