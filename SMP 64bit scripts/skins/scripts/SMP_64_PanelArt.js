@@ -1,6 +1,6 @@
 ﻿'use strict';
 		   // ============== AUTHOR L.E.D. ============== \\
-		  // ==-== Panel Artwork and Trackinfo v5.0  ==-== \\
+		  // ==-== Panel Artwork and Trackinfo v5.1  ==-== \\
          // ====== Staged Resize Pipeline + Full Blur ===== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit PanelArt', { 
     author: 'L.E.D.', 
-    version: '4.9',
+    version: '5.1',
     features: { grab_focus: true } 
 });
 
@@ -236,8 +236,8 @@ class SettingsSchema {
         { key: 'extraFontName',       prop: 'PA.ExtraFontName',       type: 'str',   def: 'Segoe UI', nonEmpty: true },
         { key: 'extraFontSize',       prop: 'PA.ExtraFontSize',       type: 'int',   def: 20,     min: 8,  max: 60 },
 
-        { key: 'imageFolder',         prop: 'PA.ImageFolder',         type: 'path',  def: 'profile\\skins\\images', resetAll: true, fallbackToDef: true },
-        { key: 'bezelFolder',         prop: 'PA.BezelFolder',         type: 'path',  def: '',     resetAll: true, fallbackToDef: true },
+        { key: 'imageFolder',         prop: 'PA.ImageFolder',         type: 'path',  def: 'profile\\skins\\images',  resetAll: true, fallbackToDef: true },
+        { key: 'bezelFolder',         prop: 'PA.BezelFolder',         type: 'path',  def: 'profile\\skins\\overlay', resetAll: true, fallbackToDef: true },
         { key: 'bezelEnabled',        prop: 'PA.BezelEnabled',        type: 'bool',  def: false },
         { key: 'bezelFile',           prop: 'PA.BezelFile',           type: 'str',   def: '' },
         { key: 'imageMode',           prop: 'PA.ImageMode',           type: 'bool',  def: false,  noPreset: true },
@@ -1121,6 +1121,9 @@ class PanelArtController {
 
     #loadProperties() {
         this.config = SettingsSchema.loadProperties(PanelArtController.DEFAULTS);
+        if (!this.config.bezelFolder) {
+            this.config.bezelFolder = PanelArtController.DEFAULTS.bezelFolder;
+        }
     }
 
     resolveProfileFolder(pathStr) {
@@ -1204,7 +1207,7 @@ class PanelArtController {
     }
 
     getBezelImages(forceReload = false) {
-        const cleanFolder = GdiUtils.sanitizePath(this.config.bezelFolder);
+        const cleanFolder = this.resolveProfileFolder(this.config.bezelFolder);
         if (!cleanFolder || !utils.IsDirectory(cleanFolder)) {
             this.#cachedBezelImages = [];
             this.#cachedBezelFolder = cleanFolder;
@@ -1237,7 +1240,7 @@ class PanelArtController {
     }
 
     resolveBezelPath(name) {
-        const folder = this.config.bezelFolder;
+        const folder = this.resolveProfileFolder(this.config.bezelFolder);
         if (!folder || !name) return null;
         const cachedList = this.getBezelImages(false);
         const lower = name.toLowerCase();
@@ -1551,14 +1554,14 @@ class PanelArtController {
     }
 
     #rebuildBackground() {
-			this.#backdrop.rebuildBlur(
-			this.#coverImg,
-			window.Width,
-			window.Height,
-			this.config.backgroundEnabled,
-			this.config.blurEnabled ? this.config.blurRadius : 0,
-			this.config.bgUseUIColor
-	);
+        this.#backdrop.rebuildBlur(
+            this.#coverImg,
+            window.Width,
+            window.Height,
+            this.config.backgroundEnabled,
+            this.config.blurEnabled ? this.config.blurRadius : 0,
+            this.config.bgUseUIColor
+        );
         this.#backdrop.rebuildCache(
             window.Width,
             window.Height,
@@ -2343,9 +2346,11 @@ class PanelArtController {
                 const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
-                    if (cleaned && utils.IsDirectory(cleaned)) {
+                    const resolved = this.resolveProfileFolder(cleaned);
+                    if (resolved && utils.IsDirectory(resolved)) {
                         cfg.bezelFolder = cleaned;
                         this.#cachedBezelImages = null;
+                        this.#cachedBezelFolder = null;
                         this.loadBezel();
                         this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
                         this.#rebuildOverlay();
@@ -2355,6 +2360,7 @@ class PanelArtController {
             });
             bezelM.addItem('Reload Bezel List', () => {
                 this.#cachedBezelImages = null;
+                this.#cachedBezelFolder = null;
                 this.loadBezel();
                 this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
                 this.#rebuildOverlay();
@@ -2686,6 +2692,7 @@ class PanelArtController {
             this.stopSlideMode(false);
             this.stopImageMode(false);
             this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: PanelArtController.DEFAULTS });
+            if (!this.config.bezelFolder) this.config.bezelFolder = `${this.#profileBase}skins\\overlay`;
             this.#scanner.clearCaches();
             this.loadBezel();
             this.#dirtyFlags = PanelArtController.DIRTY.ALL;
