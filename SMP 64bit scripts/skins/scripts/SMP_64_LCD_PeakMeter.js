@@ -1,7 +1,7 @@
 'use strict';
 
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Peakmeter V2.7 =======- \\
+		     // -======= SMP 64bit Peakmeter V2.8 =======- \\
 		    // -===== Peakmeter + Spectrum Analyzer ======- \\
  
     // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('SMP 64bit LCD Peak Meter VFX', { 
     author: 'L.E.D.', 
-    version: '2.7', 
+    version: '2.8', 
     features: { grab_focus: true } 
 });
 
@@ -308,6 +308,16 @@ class GdiUtils {
             return clean.replace(/[\\\/]+$/, '') + '\\';
         }
         return clean.replace(/[\/\\]+$/, '');
+    }
+
+    static resolveProfilePath(pathStr) {
+        const clean = this.sanitizePath(pathStr);
+        if (!clean) return '';
+        if (/^profile(?:[\\\/]|$)/i.test(clean)) {
+            const sub = clean.replace(/^profile[\\\/]?/i, '').replace(/\//g, '\\');
+            return this.sanitizePath(`${PROFILE_BASE}${sub}`);
+        }
+        return clean;
     }
 
     static escapeMenuLabel(str) {
@@ -2142,7 +2152,7 @@ class SettingsSchema {
         { key: 'displayMode',       prop: MeterConstants.SCRIPT_NAME + '.DisplayMode',       type: 'enum', def: 'Peak Meter', values: MeterConstants.DISPLAY_MODE_OPTIONS },
         { key: 'spectrumBars',      prop: MeterConstants.SCRIPT_NAME + '.SpectrumBars',      type: 'enum', def: MeterConstants.DEFAULT_SPECTRUM_BARS, values: MeterConstants.SPECTRUM_BAR_COUNTS, num: true },
         { key: 'profiler',          prop: MeterConstants.SCRIPT_NAME + '.Profiler',          type: 'bool', def: false },
-        { key: 'customThemeFile',   prop: MeterConstants.SCRIPT_NAME + '.CustomThemeFile',   type: 'path', def: `${PROFILE_BASE}lcd_custom_themes.json`, resetAll: true },
+        { key: 'customThemeFile',   prop: MeterConstants.SCRIPT_NAME + '.CustomThemeFile',   type: 'path', def: 'profile\\lcd_custom_themes.json', resetAll: true, fallbackToDef: true },
         { key: 'showMarkers',       prop: MeterConstants.SCRIPT_NAME + '.ShowMarkers',       type: 'bool', def: true },
         { key: 'markerBorderSize',  prop: MeterConstants.SCRIPT_NAME + '.MarkerBorderSize',  type: 'int',  def: DEFAULT_MARKER_LOGICAL, min: MARKER_AREA_LOGICAL_MIN, max: MARKER_AREA_LOGICAL_MAX },
         { key: 'extraSegments',     prop: MeterConstants.SCRIPT_NAME + '.ExtraSegments',     type: 'int',  def: 0, min: 0, max: MeterConstants.EXTRA_SEGMENT_MAX },
@@ -2151,7 +2161,7 @@ class SettingsSchema {
         { key: 'padRight',          prop: MeterConstants.SCRIPT_NAME + '.PadRight',          type: 'int',  def: DEFAULT_SIDE_PAD_LOGICAL, min: 0, max: SIDE_PAD_LOGICAL_MAX },
         { key: 'padTop',            prop: MeterConstants.SCRIPT_NAME + '.PadTop',            type: 'int',  def: DEFAULT_SIDE_PAD_LOGICAL, min: 0, max: SIDE_PAD_LOGICAL_MAX },
         { key: 'padBottom',         prop: MeterConstants.SCRIPT_NAME + '.PadBottom',         type: 'int',  def: DEFAULT_SIDE_PAD_LOGICAL, min: 0, max: SIDE_PAD_LOGICAL_MAX },
-        { key: 'bezelFolder',       prop: MeterConstants.SCRIPT_NAME + '.BezelFolder',       type: 'path', def: `${PROFILE_BASE}skins\\overlay`, resetAll: true, fallbackToDef: true },
+        { key: 'bezelFolder',       prop: MeterConstants.SCRIPT_NAME + '.BezelFolder',       type: 'path', def: 'profile\\skins\\overlay', resetAll: true, fallbackToDef: true },
         { key: 'bezelEnabled',      prop: MeterConstants.SCRIPT_NAME + '.BezelEnabled',      type: 'bool', def: false },
         { key: 'bezelFile',         prop: MeterConstants.SCRIPT_NAME + '.BezelFile',         type: 'str',  def: '' },
         { key: 'qualityPreset',     prop: MeterConstants.SCRIPT_NAME + '.QualityPreset',     type: 'enum', def: 'Balanced', values: MeterConstants.QUALITY_PRESET_OPTIONS },
@@ -2434,7 +2444,7 @@ class ThemeManager {
 
     loadFromFile(filePath) {
         if (!filePath?.trim()) return { ok: false, error: 'No file path given.' };
-        const cleanPath = GdiUtils.sanitizePath(filePath);
+        const cleanPath = GdiUtils.resolveProfilePath(filePath);
         try {
             if (!utils.IsFile(cleanPath)) return { ok: false, error: `File not found:\n${cleanPath}` };
             const raw = (typeof utils.ReadUTF8 === 'function')
@@ -2528,7 +2538,7 @@ class ThemeManager {
 
     saveToFile(filePath, themeName) {
         if (!filePath?.trim()) return { ok: false, error: 'No file path given.' };
-        const cleanPath = GdiUtils.sanitizePath(filePath);
+        const cleanPath = GdiUtils.resolveProfilePath(filePath);
         let list;
         if (themeName === '*') {
             list = this.themes;
@@ -2727,7 +2737,7 @@ class MenuManager {
 
     #promptForSavePath(title, defaultName) {
         try {
-            const def = this.main.properties.values.customThemeFile || `${PROFILE_BASE}${defaultName || 'lcd_custom_themes.json'}`;
+            const def = this.main.properties.values.customThemeFile || `profile\\${defaultName || 'lcd_custom_themes.json'}`;
             const path = utils.InputBox(window.ID, 'Enter the full path to save the JSON theme file:', title, def, true);
             return path?.trim() ? GdiUtils.sanitizePath(path) : null;
         } catch {}
@@ -2741,7 +2751,7 @@ class MenuManager {
     }
 
     #doSetDefaultSavePath() {
-        const path = GdiUtils.prompt(`Enter default path for custom themes JSON:\n(e.g. ${PROFILE_BASE}lcd_custom_themes.json)`, 'Set Save Path', this.main.properties.values.customThemeFile || (`${PROFILE_BASE}lcd_custom_themes.json`));
+        const path = GdiUtils.prompt('Enter default path for custom themes JSON:\n(e.g. profile\\lcd_custom_themes.json)', 'Set Save Path', this.main.properties.values.customThemeFile || 'profile\\lcd_custom_themes.json');
         if (!path) return;
         this.main.properties.set('customThemeFile', GdiUtils.sanitizePath(path), true);
         fb.ShowPopupMessage(`Default save path set to:\n${path}`, MeterConstants.SCRIPT_NAME);
@@ -2990,10 +3000,11 @@ class MenuManager {
                 bezelMenu.addSeparator();
                 const safeBezelShort = GdiUtils.escapeMenuLabel(this.#shortPath(bezelFolder));
                 bezelMenu.addItem(`Set Bezel Folder…${hasBezelFolder ? `  (${safeBezelShort})` : ''}`, () => {
-                    const path = GdiUtils.prompt('Enter folder path containing bezel images:', 'Set Bezel Folder', this.main.properties.values.bezelFolder || `${PROFILE_BASE}skins\\overlay`);
+                    const path = GdiUtils.prompt('Enter folder path containing bezel images:', 'Set Bezel Folder', this.main.properties.values.bezelFolder || 'profile\\skins\\overlay');
                     if (path) {
                         const cleaned = GdiUtils.sanitizePath(path);
-                        if (cleaned && utils.IsDirectory(cleaned)) {
+                        const resolved = GdiUtils.resolveProfilePath(cleaned);
+                        if (resolved && utils.IsDirectory(resolved)) {
                             this.main.properties.set('bezelFolder', cleaned, true);
                             this.main.invalidateBezelCache();
                             this.main.properties.set('bezelEnabled', false, true);
@@ -3288,7 +3299,7 @@ class LCDPeakMeter {
         this.themes = new ThemeManager();
 
         const persistedFile = this.properties.values.customThemeFile;
-        const customThemeFile = persistedFile?.trim() ? persistedFile : `${PROFILE_BASE}lcd_custom_themes.json`;
+        const customThemeFile = persistedFile?.trim() ? persistedFile : 'profile\\lcd_custom_themes.json';
         this.properties.set('customThemeFile', customThemeFile, true);
 
         try {
@@ -3955,7 +3966,7 @@ class LCDPeakMeter {
     }
 
     getBezelImages(forceReload = false) {
-        const folder = GdiUtils.sanitizePath(this.properties.values.bezelFolder);
+        const folder = GdiUtils.resolveProfilePath(this.properties.values.bezelFolder);
         if (!folder || !utils.IsDirectory(folder)) {
             this.#bezelImageCache = [];
             this.#bezelCacheFolder = folder;
@@ -3995,7 +4006,7 @@ class LCDPeakMeter {
     }
 
     resolveBezelPath(name) {
-        const folder = this.properties.values.bezelFolder;
+        const folder = GdiUtils.resolveProfilePath(this.properties.values.bezelFolder);
         if (!folder || !name) return null;
         const cachedList = this.getBezelImages(false);
         const lower = name.toLowerCase();

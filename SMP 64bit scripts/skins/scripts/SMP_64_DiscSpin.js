@@ -1,6 +1,6 @@
 ﻿'use strict';
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Disc Spin V5.8 =======- \\
+		     // -======= SMP 64bit Disc Spin V5.9 =======- \\
 		    // -====== Spins Disc + Artwork + Cover ======- \\
 
     // ===================*** Foobar2000 64bit ***================== \\
@@ -19,7 +19,7 @@
 
 window.DefineScript('SMP 64bit Disc Spin', { 
     author: 'L.E.D.', 
-    version: '5.8',
+    version: '5.9',
     features: { grab_focus: true } 
 });
 
@@ -247,7 +247,7 @@ class SettingsSchema {
         { key: 'padTop',              prop: 'Disc.PadTop',                type: 'int',   def: 0,     min: 0,   max: 100, group: 'style' },
         { key: 'padBottom',           prop: 'Disc.PadBottom',             type: 'int',   def: 0,     min: 0,   max: 100, group: 'style' },
 
-        { key: 'bezelFolder',         prop: 'Disc.BezelFolder',           type: 'path',  def: '',    group: 'panel', resetAll: true },
+        { key: 'bezelFolder',         prop: 'Disc.BezelFolder',           type: 'path',  def: 'profile\\skins\\overlay', group: 'panel', resetAll: true, fallbackToDef: true },
         { key: 'bezelEnabled',        prop: 'Disc.BezelEnabled',          type: 'bool',  def: false, group: 'style' },
         { key: 'bezelFile',           prop: 'Disc.BezelFile',             type: 'str',   def: '',    group: 'style' },
 
@@ -290,8 +290,10 @@ class SettingsSchema {
                 const n = Number(raw);
                 return (Number.isFinite(n) && (n >>> 0) !== 0) ? (n >>> 0) : fallback;
             }
-            case 'path':
-                return GdiUtils.sanitizePath(String(raw || fallback));
+            case 'path': {
+                const s = GdiUtils.sanitizePath(String(raw || ''));
+                return f.fallbackToDef ? (s || fallback) : s;
+            }
             default:
                 return String(raw ?? fallback);
         }
@@ -1388,7 +1390,6 @@ class DiscSpinController {
         let p = fb.ProfilePath || '';
         if (p && !p.endsWith('\\') && !p.endsWith('/')) p += '\\';
         this.#profileBase = p;
-        DiscSpinController.DEFAULTS.bezelFolder = `${this.#profileBase}skins\\overlay`;
 
         this.#loadProperties();
         this.#loadCustomFolders();
@@ -1429,8 +1430,21 @@ class DiscSpinController {
         return SettingsSchema.sanitize(raw, fallback);
     }
 
+    resolveProfileFolder(pathStr) {
+        const clean = GdiUtils.sanitizePath(pathStr);
+        if (!clean) return '';
+        if (/^profile(?:[\\\/]|$)/i.test(clean)) {
+            const sub = clean.replace(/^profile[\\\/]?/i, '').replace(/\//g, '\\');
+            return GdiUtils.sanitizePath(`${this.#profileBase}${sub}`);
+        }
+        return clean;
+    }
+
     #loadProperties() {
         this.config = SettingsSchema.loadProperties(DiscSpinController.DEFAULTS);
+        if (!this.config.bezelFolder) {
+            this.config.bezelFolder = DiscSpinController.DEFAULTS.bezelFolder;
+        }
     }
 
     #loadCustomFolders() {
@@ -1439,7 +1453,7 @@ class DiscSpinController {
             const raw = window.GetProperty('RP.CustomFolders', '[]');
             const parsed = JSON.parse(raw);
             this.#customFolders = Array.isArray(parsed)
-                ? parsed.map(GdiUtils.sanitizePath).filter(p => p && utils.IsDirectory(p))
+                ? parsed.map(GdiUtils.sanitizePath).filter(p => p && utils.IsDirectory(this.resolveProfileFolder(p)))
                 : [];
         } catch {
             this.#customFolders = [];
@@ -1465,7 +1479,7 @@ class DiscSpinController {
     }
 
     getBezelImages(forceReload = false) {
-        const cleanFolder = GdiUtils.sanitizePath(this.config.bezelFolder);
+        const cleanFolder = this.resolveProfileFolder(this.config.bezelFolder);
         if (!cleanFolder || !utils.IsDirectory(cleanFolder)) {
             this.#cachedBezelImages = [];
             this.#cachedBezelFolder = cleanFolder;
@@ -1498,7 +1512,7 @@ class DiscSpinController {
     }
 
     resolveBezelPath(name) {
-        const folder = this.config.bezelFolder;
+        const folder = this.resolveProfileFolder(this.config.bezelFolder);
         if (!folder || !name) return null;
         const cachedList = this.getBezelImages(false);
         const lower = name.toLowerCase();
@@ -1989,8 +2003,10 @@ class DiscSpinController {
             if ((!discPath || !coverPath) && this.#customFolders.length > 0 && Date.now() <= deadline) {
                 for (const cFolder of this.#customFolders) {
                     if (Date.now() > deadline) break;
+                    const resolvedCustom = this.resolveProfileFolder(cFolder);
+                    if (!resolvedCustom) continue;
                     const res = this.#scanner.findInCustomFolder(
-                        cFolder, artistVariants, albumVariants, folderVariants,
+                        resolvedCustom, artistVariants, albumVariants, folderVariants,
                         specificDiscPatterns, specificCoverPatterns, this.config.customFolderDepth,
                         deadline, !discPath, !coverPath
                     );
@@ -2520,6 +2536,7 @@ class DiscSpinController {
             const parsed = JSON.parse(raw);
             const sourceConfig = (parsed && parsed.version === 2) ? parsed.config : parsed;
             this.config = DiscSpinController.sanitizeConfig(sourceConfig, this.config);
+            if (!this.config.bezelFolder) this.config.bezelFolder = DiscSpinController.DEFAULTS.bezelFolder;
 
             this.#discProc.clearNormalizedCache();
             this.#scanner.clearCaches();
@@ -2795,9 +2812,11 @@ class DiscSpinController {
                     const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
                     if (f) {
                         const cleaned = GdiUtils.sanitizePath(f);
-                        if (cleaned && utils.IsDirectory(cleaned)) {
+                        const resolved = this.resolveProfileFolder(cleaned);
+                        if (resolved && utils.IsDirectory(resolved)) {
                             cfg.bezelFolder = cleaned;
                             this.#cachedBezelImages = null;
+                            this.#cachedBezelFolder = null;
                             this.loadBezel();
                             this.#rebuildOverlay();
                             this.saveAll();
@@ -2806,6 +2825,7 @@ class DiscSpinController {
                 });
                 bzM.addItem('Reload Bezel List', () => {
                     this.#cachedBezelImages = null;
+                    this.#cachedBezelFolder = null;
                     this.loadBezel();
                     this.#rebuildOverlay();
                     this.saveAll();
@@ -2925,7 +2945,8 @@ class DiscSpinController {
                 const f = GdiUtils.prompt('Enter folder path for artwork search:', 'Add Custom Artwork Folder', '');
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
-                    if (cleaned && utils.IsDirectory(cleaned)) {
+                    const resolved = this.resolveProfileFolder(cleaned);
+                    if (resolved && utils.IsDirectory(resolved)) {
                         this.#customFolders.push(cleaned);
                         this.saveAll();
                         reloadCurrentArtwork();
@@ -2991,6 +3012,7 @@ class DiscSpinController {
         });
         m.addItem('Reset Visual Settings to Defaults', () => {
             this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: DiscSpinController.DEFAULTS });
+            if (!this.config.bezelFolder) this.config.bezelFolder = DiscSpinController.DEFAULTS.bezelFolder;
             this.#scanner.clearCaches();
             this.#discProc.clearNormalizedCache();
             this.#geom.valid = false;
@@ -3008,7 +3030,6 @@ class DiscSpinController {
                 this.#customFolders = [];
                 for (let p = 1; p <= 3; p++) window.SetProperty(`Disc.Preset${p}`, null);
                 this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: DiscSpinController.DEFAULTS });
-                this.config.bezelFolder = `${this.#profileBase}skins\\overlay`;
                 this.#scanner.clearCaches();
                 this.#discProc.clearNormalizedCache();
                 this.#cachedBezelImages = null;

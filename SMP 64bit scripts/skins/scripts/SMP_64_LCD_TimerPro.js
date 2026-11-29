@@ -1,6 +1,6 @@
 'use strict';
 		   // ======== AUTHOR L.E.D. AI ASSISTED ======== \\
-		  // ======== SMP 64bit LCD TimerPro v2.8 ========= \\
+		  // ======== SMP 64bit LCD TimerPro v2.9 ========= \\
 	     // ====== LCD Timer Various Custom Effects  ====== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit LCD TimerPro', { 
     author: 'L.E.D.', 
-    version: '2.8', 
+    version: '2.9', 
     features: { grab_focus: true } 
 });
 
@@ -191,7 +191,7 @@ class SettingsSchema {
         { key: 'opPhosphor',           prop: 'LCD.OpPhosphor',          type: 'int',   def: 10,    min: 0,    max: 255 },
         { key: 'overlayAllOff',        prop: 'LCD.OverlayAllOff',       type: 'bool',  def: false },
 
-        { key: 'bezelFolder',          prop: 'LCD.BezelFolder',         type: 'path',  def: '',    resetAll: true },
+        { key: 'bezelFolder',          prop: 'LCD.BezelFolder',         type: 'path',  def: 'profile\\skins\\overlay', resetAll: true, fallbackToDef: true },
         { key: 'bezelEnabled',         prop: 'LCD.BezelEnabled',        type: 'bool',  def: false },
         { key: 'bezelFile',            prop: 'LCD.BezelFile',           type: 'str',   def: '' },
 
@@ -242,8 +242,10 @@ class SettingsSchema {
                 const n = Number(raw);
                 return (Number.isFinite(n) && (n >>> 0) !== 0) ? (n >>> 0) : fallback;
             }
-            case 'path':
-                return GdiUtils.sanitizePath(String(raw || fallback));
+            case 'path': {
+                const s = GdiUtils.sanitizePath(String(raw || ''));
+                return f.fallbackToDef ? (s || fallback) : s;
+            }
             default: {
                 const s = String(raw ?? fallback);
                 if (f.nonEmpty) return s.trim() || fallback;
@@ -1026,7 +1028,6 @@ class LcdTimerController {
         let p = fb.ProfilePath || '';
         if (p && !p.endsWith('\\') && !p.endsWith('/')) p += '\\';
         this.#profileBase = p;
-        LcdTimerController.DEFAULTS.bezelFolder = `${this.#profileBase}skins\\overlay`;
 
         this.#loadProperties();
     }
@@ -1055,6 +1056,16 @@ class LcdTimerController {
 
     static sanitizeConfig(raw, fallback = LcdTimerController.DEFAULTS) {
         return SettingsSchema.sanitize(raw, fallback);
+    }
+
+    resolveProfileFolder(pathStr) {
+        const clean = GdiUtils.sanitizePath(pathStr);
+        if (!clean) return '';
+        if (/^profile(?:[\\\/]|$)/i.test(clean)) {
+            const sub = clean.replace(/^profile[\\\/]?/i, '').replace(/\//g, '\\');
+            return GdiUtils.sanitizePath(`${this.#profileBase}${sub}`);
+        }
+        return clean;
     }
 
     #loadProperties() {
@@ -1088,8 +1099,9 @@ class LcdTimerController {
     }
 
     resolveBezelPath(name) {
-        if (!this.config.bezelFolder || !name) return null;
-        const base = this.config.bezelFolder.endsWith('\\') ? this.config.bezelFolder : `${this.config.bezelFolder}\\`;
+        const folder = this.resolveProfileFolder(this.config.bezelFolder);
+        if (!folder || !name) return null;
+        const base = folder.endsWith('\\') ? folder : `${folder}\\`;
         const lower = name.toLowerCase();
 
         for (const ext of LcdTimerController.BEZEL_EXTS) {
@@ -1121,7 +1133,7 @@ class LcdTimerController {
     }
 
     getBezelImages(forceReload = false) {
-        const cleanFolder = GdiUtils.sanitizePath(this.config.bezelFolder);
+        const cleanFolder = this.resolveProfileFolder(this.config.bezelFolder);
         if (!cleanFolder || !utils.IsDirectory(cleanFolder)) {
             this.#cachedBezelImages = [];
             this.#cachedBezelFolder = cleanFolder;
@@ -1933,6 +1945,7 @@ class LcdTimerController {
             const parsed = JSON.parse(raw);
             const sourceConfig = (parsed && parsed.version === 2) ? parsed.config : parsed;
             this.config = LcdTimerController.sanitizeConfig(sourceConfig, this.config);
+            if (!this.config.bezelFolder) this.config.bezelFolder = LcdTimerController.DEFAULTS.bezelFolder;
 
             this.#positionAdjustMode = null;
             this.#opacityTarget = null;
@@ -2092,7 +2105,8 @@ class LcdTimerController {
                     const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
                     if (f) {
                         const cleaned = GdiUtils.sanitizePath(f);
-                        if (cleaned && utils.IsDirectory(cleaned)) {
+                        const resolved = this.resolveProfileFolder(cleaned);
+                        if (resolved && utils.IsDirectory(resolved)) {
                             cfg.bezelFolder = cleaned;
                             this.#cachedBezelImages = null;
                             this.#cachedBezelFolder = null;
@@ -2384,6 +2398,7 @@ class LcdTimerController {
         m.addSeparator();
         m.addItem('Reset Visual Settings to Defaults', () => {
             this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: LcdTimerController.DEFAULTS });
+            if (!this.config.bezelFolder) this.config.bezelFolder = LcdTimerController.DEFAULTS.bezelFolder;
             this.#positionAdjustMode = null;
             this.#opacityTarget = null;
             this.#dirtyFlags = LcdTimerController.DIRTY.ALL;
@@ -2399,7 +2414,6 @@ class LcdTimerController {
             if (confirm?.toUpperCase() === 'YES') {
                 for (let p = 1; p <= 3; p++) window.SetProperty(`LCD.Preset${p}`, null);
                 this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: LcdTimerController.DEFAULTS });
-                this.config.bezelFolder = `${this.#profileBase}skins\\overlay`;
                 this.#positionAdjustMode = null;
                 this.#opacityTarget = null;
                 this.#cachedBezelImages = null;

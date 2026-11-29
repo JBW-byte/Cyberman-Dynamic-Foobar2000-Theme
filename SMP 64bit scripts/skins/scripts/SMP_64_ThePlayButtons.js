@@ -1,7 +1,7 @@
 'use strict';
 
            // ============== AUTHOR L.E.D. ============== \\
-          // ==-== 	  Audio PlayBack Buttons v3.0    ==-== \\
+          // ==-== 	  Audio PlayBack Buttons v3.1    ==-== \\
          // ========== PlayBack and Custom Sets =========== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('Playback Buttons Pro', { 
     author: 'L.E.D.', 
-    version: '3.0', 
+    version: '3.1', 
     features: { grab_focus: true } 
 });
 
@@ -263,7 +263,7 @@ class SettingsSchema {
         { key: 'padRight',      prop: 'Buttons: Pad Right',                                      type: 'int',   def: 4,   min: 0,  max: 100, group: 'bezel' },
         { key: 'padTop',        prop: 'Buttons: Pad Top',                                        type: 'int',   def: 4,   min: 0,  max: 100, group: 'bezel' },
         { key: 'padBottom',     prop: 'Buttons: Pad Bottom',                                     type: 'int',   def: 4,   min: 0,  max: 100, group: 'bezel' },
-        { key: 'bezelFolder',   prop: 'Buttons: Bezel Folder',                                   type: 'path',  def: '',    group: 'bezel', resetAll: true, fallbackToDef: true },
+        { key: 'bezelFolder',   prop: 'Buttons: Bezel Folder',                                   type: 'path',  def: 'profile\\skins\\overlay', group: 'bezel', resetAll: true, fallbackToDef: true },
         { key: 'bezelEnabled',  prop: 'Buttons: Bezel Enabled',                                  type: 'bool',  def: false, group: 'bezel' },
         { key: 'bezelFile',     prop: 'Buttons: Bezel File',                                     type: 'str',   def: '',    group: 'bezel' }
     ];
@@ -721,7 +721,6 @@ class PlayButtonsController {
         let p = fb.ProfilePath || '';
         if (p && !p.endsWith('\\') && !p.endsWith('/')) p += '\\';
         this.#profileBase = p;
-        PlayButtonsController.DEFAULTS.bezelFolder = `${this.#profileBase}skins\\overlay`;
 
         this.buttonsBaseDir = this.#resolveButtonsBaseDir();
         this.#loadProperties();
@@ -756,8 +755,21 @@ class PlayButtonsController {
         }
     }
 
+    resolveProfileFolder(pathStr) {
+        const clean = GdiUtils.sanitizePath(pathStr);
+        if (!clean) return '';
+        if (/^profile(?:[\\\/]|$)/i.test(clean)) {
+            const sub = clean.replace(/^profile[\\\/]?/i, '').replace(/\//g, '\\');
+            return GdiUtils.sanitizePath(`${this.#profileBase}${sub}`);
+        }
+        return clean;
+    }
+
     #loadProperties() {
         this.config = SettingsSchema.loadProperties(PlayButtonsController.DEFAULTS);
+        if (!this.config.bezelFolder) {
+            this.config.bezelFolder = PlayButtonsController.DEFAULTS.bezelFolder;
+        }
         this.config.buttonStyle = this.validateStyle(this.config.buttonStyle);
     }
 
@@ -1038,7 +1050,7 @@ class PlayButtonsController {
     }
 
     getBezelImages(forceReload = false) {
-        const cleanFolder = GdiUtils.sanitizePath(this.config.bezelFolder);
+        const cleanFolder = this.resolveProfileFolder(this.config.bezelFolder);
         if (!cleanFolder || !utils.IsDirectory(cleanFolder)) {
             this.#cachedBezelImages = [];
             this.#cachedBezelFolder = cleanFolder;
@@ -1071,7 +1083,8 @@ class PlayButtonsController {
     }
 
     resolveBezelPath(name) {
-        if (!this.config.bezelFolder || !name) return null;
+        const folder = this.resolveProfileFolder(this.config.bezelFolder);
+        if (!folder || !name) return null;
         const cachedList = this.getBezelImages(false);
         const lower = name.toLowerCase();
 
@@ -1084,7 +1097,7 @@ class PlayButtonsController {
             }
         }
 
-        const base = this.config.bezelFolder.endsWith('\\') ? this.config.bezelFolder : `${this.config.bezelFolder}\\`;
+        const base = folder.endsWith('\\') ? folder : `${folder}\\`;
         for (const ext of PlayButtonsController.EXTENSIONS) {
             if (lower.endsWith(ext) && utils.IsFile(`${base}${name}`)) return `${base}${name}`;
         }
@@ -1657,7 +1670,8 @@ class PlayButtonsController {
                 const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
-                    if (cleaned && utils.IsDirectory(cleaned)) {
+                    const resolved = this.resolveProfileFolder(cleaned);
+                    if (resolved && utils.IsDirectory(resolved)) {
                         cfg.bezelFolder = cleaned;
                         this.#cachedBezelImages = null;
                         this.#cachedBezelFolder = null;
@@ -1697,7 +1711,6 @@ class PlayButtonsController {
                 SettingsSchema.setField(cfg, 'buttonStyle', PlayButtonsController.DEFAULTS.buttonStyle);
                 SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style');
                 SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'bezel');
-                cfg.bezelFolder = `${this.#profileBase}skins\\overlay`;
                 this.#saveCoreProperties();
                 this.#cachedBezelImages = null;
                 this.#cachedBezelFolder = null;

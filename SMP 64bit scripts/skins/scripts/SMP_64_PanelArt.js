@@ -1,6 +1,6 @@
-﻿'use strict';
+﻿﻿'use strict';
 		   // ============== AUTHOR L.E.D. ============== \\
-		  // ==-== Panel Artwork and Trackinfo v5.1  ==-== \\
+		  // ==-== Panel Artwork and Trackinfo v5.2  ==-== \\
          // ====== Staged Resize Pipeline + Full Blur ===== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit PanelArt', { 
     author: 'L.E.D.', 
-    version: '5.1',
+    version: '5.2',
     features: { grab_focus: true } 
 });
 
@@ -1084,7 +1084,6 @@ class PanelArtController {
         let p = fb.ProfilePath || '';
         if (p && !p.endsWith('\\') && !p.endsWith('/')) p += '\\';
         this.#profileBase = p;
-        PanelArtController.DEFAULTS.bezelFolder = `${this.#profileBase}skins\\overlay`;
 
         this.#loadProperties();
         this.#loadCustomFolders();
@@ -1142,7 +1141,7 @@ class PanelArtController {
             const raw = window.GetProperty('PA.CustomFolders', '[]');
             const parsed = JSON.parse(raw);
             this.#customFolders = Array.isArray(parsed)
-                ? parsed.map(GdiUtils.sanitizePath).filter(p => p && utils.IsDirectory(p))
+                ? parsed.map(GdiUtils.sanitizePath).filter(p => p && utils.IsDirectory(this.resolveProfileFolder(p)))
                 : [];
         } catch {
             this.#customFolders = [];
@@ -1467,7 +1466,9 @@ class PanelArtController {
             if (!coverPath && this.#customFolders.length > 0 && Date.now() <= deadline) {
                 for (const cFolder of this.#customFolders) {
                     if (Date.now() > deadline) break;
-                    coverPath = this.#scanner.findInCustomFolder(cFolder, artistVariants, albumVariants, folderVariants, specificPatterns, this.config.customFolderDepth, deadline);
+                    const resolvedCustom = this.resolveProfileFolder(cFolder);
+                    if (!resolvedCustom) continue;
+                    coverPath = this.#scanner.findInCustomFolder(resolvedCustom, artistVariants, albumVariants, folderVariants, specificPatterns, this.config.customFolderDepth, deadline);
                     if (coverPath) break;
                 }
             }
@@ -2593,7 +2594,8 @@ class PanelArtController {
                 const f = GdiUtils.prompt('Enter folder path for artwork search:', 'Add Custom Artwork Folder', '');
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
-                    if (cleaned && utils.IsDirectory(cleaned)) {
+                    const resolved = this.resolveProfileFolder(cleaned);
+                    if (resolved && utils.IsDirectory(resolved)) {
                         this.#customFolders.push(cleaned);
                         this.saveAll();
                         reloadTrackOrDisplay();
@@ -2692,7 +2694,7 @@ class PanelArtController {
             this.stopSlideMode(false);
             this.stopImageMode(false);
             this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: PanelArtController.DEFAULTS });
-            if (!this.config.bezelFolder) this.config.bezelFolder = `${this.#profileBase}skins\\overlay`;
+            if (!this.config.bezelFolder) this.config.bezelFolder = PanelArtController.DEFAULTS.bezelFolder;
             this.#scanner.clearCaches();
             this.loadBezel();
             this.#dirtyFlags = PanelArtController.DIRTY.ALL;
@@ -2710,7 +2712,6 @@ class PanelArtController {
                 this.#customFolders = [];
                 for (let p = 1; p <= 3; p++) window.SetProperty(`PA.Preset${p}`, null);
                 this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: PanelArtController.DEFAULTS });
-                this.config.bezelFolder = `${this.#profileBase}skins\\overlay`;
                 this.#scanner.clearCaches();
                 this.#cachedBezelImages = null;
                 this.#cachedBezelFolder = null;
@@ -2876,7 +2877,7 @@ class PanelArtController {
             const d = JSON.parse(raw);
             if (!d || typeof d !== 'object') return;
             this.config = SettingsSchema.sanitize(d, this.config, { skipNoPreset: true });
-            if (!this.config.bezelFolder) this.config.bezelFolder = `${this.#profileBase}skins\\overlay`;
+            if (!this.config.bezelFolder) this.config.bezelFolder = PanelArtController.DEFAULTS.bezelFolder;
 
             this.#dirtyFlags = PanelArtController.DIRTY.ALL;
             this.#scanner.clearCaches();
