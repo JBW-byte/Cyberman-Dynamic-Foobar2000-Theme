@@ -1,7 +1,7 @@
 'use strict';
 
 		  // ======= AUTHOR L.E.D. (AI-assisted) ========\\
-		 // ========  SMP 64bit Volume Knob V5.0  ========\\
+		 // ========  SMP 64bit Volume Knob V5.1  ========\\
 		// ======= Custom Theme Creator + JSON I/O ========\\
 
  // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('Volume Knob', { 
     author: 'L.E.D.', 
-    version: '5.0',
+    version: '5.1',
     features: { grab_focus: true } 
 });
 
@@ -64,6 +64,16 @@ class GdiUtils {
             return clean.replace(/[\\\/]+$/, '') + '\\';
         }
         return clean.replace(/[\/\\]+$/, '');
+    }
+
+    static resolveProfilePath(pathStr) {
+        const clean = this.sanitizePath(pathStr);
+        if (!clean) return '';
+        if (/^profile(?:[\\\/]|$)/i.test(clean)) {
+            const sub = clean.replace(/^profile[\\\/]?/i, '').replace(/\//g, '\\');
+            return this.sanitizePath(`${VolumeConstants.PROFILE_BASE}${sub}`);
+        }
+        return clean;
     }
 
     static escapeMenuLabel(str) {
@@ -208,7 +218,7 @@ class VolumeConstants {
 
     static PROFILE_BASE = this.getProfilePath();
     static IMG_DIR = `${this.PROFILE_BASE}skins\\scripts\\VolumeKnob\\`;
-    static DEFAULT_THEME_FILE = `${this.PROFILE_BASE}volumeknob_config.json`;
+    static DEFAULT_THEME_FILE = 'profile\\volumeknob_config.json';
 
     // Shared LCD 20-Theme Table matching Peak Meter and TimerPro
     static LCD_THEMES = [
@@ -532,7 +542,7 @@ class ThemeManager {
 
     loadFromFile(filePath, propertyManager, applySettings = true, state = null) {
         if (!filePath?.trim()) return { ok: false, error: 'No file path given.' };
-        const cleanPath = GdiUtils.sanitizePath(filePath);
+        const cleanPath = GdiUtils.resolveProfilePath(filePath);
         try {
             if (!utils.IsFile(cleanPath)) return { ok: false, error: `File not found:\n${cleanPath}` };
             const raw = (typeof utils.ReadUTF8 === 'function') ? utils.ReadUTF8(cleanPath) : utils.ReadTextFile(cleanPath);
@@ -572,14 +582,14 @@ class ThemeManager {
                 const t = this.makeTheme(name, d.bg, d.knob, d.inner, d.tick, d.marker, d.settings || null);
                 t.custom = true;
                 if (this.#themeMap.has(name)) {
-				const oldTheme = this.#themeMap.get(name);
-				const idx = this.#themes.indexOf(oldTheme);
-				if (idx !== -1) this.#themes[idx] = t;
-				const ci = this.#customThemes.indexOf(oldTheme);
-				if (ci !== -1) this.#customThemes[ci] = t;
-				else this.#customThemes.push(t);
-				this.#themeMap.set(name, t);
-				updated++;
+                    const oldTheme = this.#themeMap.get(name);
+                    const idx = this.#themes.indexOf(oldTheme);
+                    if (idx !== -1) this.#themes[idx] = t;
+                    const ci = this.#customThemes.indexOf(oldTheme);
+                    if (ci !== -1) this.#customThemes[ci] = t;
+                    else this.#customThemes.push(t);
+                    this.#themeMap.set(name, t);
+                    updated++;
                 } else {
                     this.#themes.push(t);
                     this.#themeMap.set(name, t);
@@ -626,7 +636,7 @@ class ThemeManager {
 
     saveToFile(filePath, mode, propertyManager) {
         if (!filePath?.trim()) return { ok: false, error: 'No file path given.' };
-        const cleanPath = GdiUtils.sanitizePath(filePath);
+        const cleanPath = GdiUtils.resolveProfilePath(filePath);
 
         const currentSettings = propertyManager.getExportSettings();
 
@@ -749,9 +759,10 @@ class SettingsSchema {
             case 'path': {
                 let v = GdiUtils.sanitizePath(String(raw || ''));
                 if (v) {
-                    const rawParent = v.replace(/[\\\/][^\\\/]*$/, '');
+                    const resolved = GdiUtils.resolveProfilePath(v);
+                    const rawParent = resolved.replace(/[\\\/][^\\\/]*$/, '');
                     const parent = GdiUtils.sanitizePath(rawParent);
-                    if (!parent || rawParent === v || !utils.IsDirectory(parent)) v = '';
+                    if (!parent || rawParent === resolved || !utils.IsDirectory(parent)) v = '';
                 }
                 return v || f.def;
             }
@@ -2624,7 +2635,7 @@ class MainRenderer {
                         let iMax = -1;
                         for (let i = 0; i < N; i++) if (i / (N - 1) <= frac + 1e-6) iMax = i;
                         if (iMax >= 0) {
-                            SceneCache.drawTickMarks(gr, {
+                            SceneCache.drawTickMarks(g, {
                                 props, cache, config: VolumeConfig, theme,
                                 cx: cache.cx, cy: cache.cy, rBase: L.rBase, span: L.span, sizeMul: L.sizeMul,
                                 sweepTotal: VolumeConfig.SWEEP_TOTAL, tickCol: accent,
@@ -3214,7 +3225,7 @@ class ContextMenuManager {
                     if (props.customThemeFile?.trim()) this.#loadConfigFile(props.customThemeFile, true);
                 }, { disabled: !hasFile });
                 jsonMenu.addItem('Save Settings & Custom Themes to JSON…', () => {
-                    const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Save Settings & Custom Themes', props.customThemeFile || `${VolumeConstants.PROFILE_BASE}volumeknob_config.json`);
+                    const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Save Settings & Custom Themes', props.customThemeFile || 'profile\\volumeknob_config.json');
                     if (path?.trim()) {
                         const result = c.themes.saveToFile(path, null, c.properties);
                         if (result.ok) {
@@ -3226,7 +3237,7 @@ class ContextMenuManager {
                     }
                 });
                 jsonMenu.addItem('Export All (Settings & All Themes)…', () => {
-                    const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Export All Settings & Themes', `${VolumeConstants.PROFILE_BASE}volumeknob_all_config.json`);
+                    const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Export All Settings & Themes', 'profile\\volumeknob_all_config.json');
                     if (path?.trim()) {
                         const result = c.themes.saveToFile(path, '*', c.properties);
                         if (result.ok) fb.ShowPopupMessage(`Exported all settings and ${result.count} theme(s) to:\n${path}`, VolumeConstants.SCRIPT_NAME);
@@ -3234,7 +3245,7 @@ class ContextMenuManager {
                     }
                 });
                 jsonMenu.addItem('Export Template (Built-in Themes Only)…', () => {
-                    const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Export Built-in Theme Template', `${VolumeConstants.PROFILE_BASE}volumeknob_theme_template.json`);
+                    const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Export Built-in Theme Template', 'profile\\volumeknob_theme_template.json');
                     if (path?.trim()) {
                         const result = c.themes.exportTemplate(path, c.properties);
                         if (result.ok) fb.ShowPopupMessage(`Template exported (${result.count} built-in themes) to:\n${path}`, VolumeConstants.SCRIPT_NAME);
@@ -3243,7 +3254,7 @@ class ContextMenuManager {
                 });
                 jsonMenu.addSeparator();
                 jsonMenu.addItem(`Set Default JSON File Path…${hasFile ? `  (${safeShort})` : ''}`, () => {
-                    const path = GdiUtils.prompt('Enter default path for custom config JSON file:', 'Set Default Save Path', props.customThemeFile || `${VolumeConstants.PROFILE_BASE}volumeknob_config.json`);
+                    const path = GdiUtils.prompt('Enter default path for custom config JSON file:', 'Set Default Save Path', props.customThemeFile || 'profile\\volumeknob_config.json');
                     if (path?.trim()) {
                         c.properties.set('customThemeFile', GdiUtils.sanitizePath(path));
                         fb.ShowPopupMessage(`Default save path set to:\n${path}`, VolumeConstants.SCRIPT_NAME);
