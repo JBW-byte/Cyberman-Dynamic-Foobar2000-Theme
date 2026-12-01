@@ -1,7 +1,7 @@
 'use strict';
 
 		  // ======= AUTHOR L.E.D. (AI-assisted) ========\\
-		 // ========  SMP 64bit Volume Knob V5.1  ========\\
+		 // ========  SMP 64bit Volume Knob V5.2  ========\\
 		// ======= Custom Theme Creator + JSON I/O ========\\
 
  // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('Volume Knob', { 
     author: 'L.E.D.', 
-    version: '5.1',
+    version: '5.2',
     features: { grab_focus: true } 
 });
 
@@ -469,7 +469,9 @@ class ThemeManager {
                 for (let i = 0; i < parsed.length; i++) {
                     const d = parsed[i];
                     if (!d || !d.name) continue;
-                    const t = this.makeTheme(d.name, d.bg, d.knob, d.inner, d.tick, d.marker, d.settings || null);
+                    const name = String(d.name).trim();
+                    if (this.isBuiltin(name) || name === '~Preview') continue;
+                    const t = this.makeTheme(name, d.bg, d.knob, d.inner, d.tick, d.marker, d.settings || null);
                     t.custom = true;
                     this.addOrUpdate(t, false);
                 }
@@ -744,8 +746,13 @@ class SettingsSchema {
             case 'bool': return this.parseBool(raw);
             case 'enum': return f.values.includes(raw) ? raw : f.def;
             case 'color': {
+                if (raw === null || raw === '' || typeof raw === 'boolean') return f.def;
                 if (Array.isArray(raw) && raw.length >= 3) {
-                    return GdiUtils.colour(GdiUtils.clamp(Number(raw[0]) || 0, 0, 255), GdiUtils.clamp(Number(raw[1]) || 0, 0, 255), GdiUtils.clamp(Number(raw[2]) || 0, 0, 255));
+                    return GdiUtils.colour(
+                        GdiUtils.clamp(Number(raw[0]) || 0, 0, 255), 
+                        GdiUtils.clamp(Number(raw[1]) || 0, 0, 255), 
+                        GdiUtils.clamp(Number(raw[2]) || 0, 0, 255)
+                    );
                 }
                 const n = Number(raw);
                 return Number.isFinite(n) ? ((0xFF000000 | n) >>> 0) : f.def;
@@ -1681,7 +1688,6 @@ class DialRenderer {
 
                         let rStart;
                         if (i % 8 === 0)      rStart = 0;
-                        else if (i % 4 === 0) rStart = maxRadius * 0.09;
                         else if (i % 2 === 0) rStart = maxRadius * 0.09;
                         else                  rStart = 0;
 
@@ -1967,7 +1973,7 @@ class SceneCache {
         const arcBand = SceneCache.arcBand(props);
         const marginPx = GdiUtils.scale(props.tickMargin || 0) + arcBand;
         const sizeMul = 1.0 + (props.tickSizeBonus || 0) / 100;
-        const rBase = rInner + aoPad + marginPx;
+        const rBase = Math.min(cache.radius - 2, rInner + aoPad + marginPx);
         const rOuter = Math.min(cache.radius, rBase + (cache.tickLength * 1.6 * sizeMul));
         return {
             rInner, aoPad, arcBand, marginPx, sizeMul, rBase, rOuter,
@@ -2425,7 +2431,7 @@ class VolumeState {
 
         const rInner = cache.innerSize / 2;
         const aoPad = hasShadow ? Math.max(2, Math.round(cache.size * 0.014)) : 0;
-        const rBase = rInner + aoPad + marginPx;
+        const rBase = Math.min(cache.radius - 2, rInner + aoPad + marginPx);
         cache.rOuter = Math.min(cache.radius, rBase + (cache.tickLength * 1.6 * sizeMul));
 
         cache.tickAngles = [];
@@ -2570,12 +2576,12 @@ class VolumeEngine {
         try {
             const db = this.uiToDb(uiVol, props);
             const newDb = skipSnap ? db : this.applySnap(db, props);
+            if (!skipSnap && newDb !== db) {
+                state.uiVolume = this.dbToUi(newDb, props);
+                state.targetAngle = state.dragTargetAngle = this.uiToAngle(state.uiVolume);
+            }
             if (Math.abs(newDb - fb.Volume) > 0.001) {
                 fb.Volume = newDb;
-                if (!skipSnap && newDb !== db) {
-                    state.uiVolume = this.dbToUi(newDb, props);
-                    state.targetAngle = state.dragTargetAngle = this.uiToAngle(state.uiVolume);
-                }
                 this.refreshMuteState(state);
             }
         } catch {}
@@ -2635,7 +2641,7 @@ class MainRenderer {
                         let iMax = -1;
                         for (let i = 0; i < N; i++) if (i / (N - 1) <= frac + 1e-6) iMax = i;
                         if (iMax >= 0) {
-                            SceneCache.drawTickMarks(g, {
+                            SceneCache.drawTickMarks(gr, {
                                 props, cache, config: VolumeConfig, theme,
                                 cx: cache.cx, cy: cache.cy, rBase: L.rBase, span: L.span, sizeMul: L.sizeMul,
                                 sweepTotal: VolumeConfig.SWEEP_TOTAL, tickCol: accent,
@@ -2873,7 +2879,9 @@ class MainRenderer {
                 gr.FillSolidRect(trackX, trackY, Math.round(barW * ratio), barH, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 210));
             }
 
-        } catch {}
+        } catch (e) {
+            console.log('Volume Knob Render Error: ' + e);
+        }
     }
 }
 
@@ -3155,8 +3163,8 @@ class ContextMenuManager {
         return parts.length > 2 ? `…/${parts[parts.length - 1]}` : p;
     }
 
-    #invalidateScene(invalidateDial = false) {
-        if (invalidateDial) this.controller.dialRenderer.invalidate();
+    #invalidateScene() {
+        this.controller.dialRenderer.invalidate();
         this.controller.state.invalidateGeometry();
         this.controller.sceneCache.invalidate(this.controller.bgRenderer, this.controller.dialRenderer);
         this.controller.state.requestRepaint();
@@ -3166,7 +3174,7 @@ class ContextMenuManager {
         const result = this.controller.themes.loadFromFile(path, this.controller.properties, true, this.controller.state);
         if (result.ok) {
             if (!isReload) this.controller.properties.set('customThemeFile', GdiUtils.sanitizePath(path));
-            this.#invalidateScene(true);
+            this.#invalidateScene();
             VolumeEngine.syncFromFoobar(this.controller.state, this.controller.properties.values);
             this.controller.state.requestRepaint();
             fb.ShowPopupMessage(
@@ -3210,7 +3218,7 @@ class ContextMenuManager {
                 themeMenu.addItem(`${safeName}${isCustom ? '  [custom]' : ''}`, () => {
                     c.themes.clearPreview();
                     c.properties.setTheme(name, c.themes, true, c.state);
-                    this.#invalidateScene(false);
+                    this.#invalidateScene();
                 }, { radio: name === props.theme });
             }
             themeMenu.addSeparator();
@@ -3406,7 +3414,7 @@ class ContextMenuManager {
         m.addSubMenu('Markers and Shadow', (effMenu) => {
             effMenu.addItem('Ambient Occlusion (Dial Face Shadow)', () => {
                 c.properties.set('showDropShadow', !props.showDropShadow);
-                this.#invalidateScene(false);
+                this.#invalidateScene();
             }, { checked: props.showDropShadow });
             effMenu.addSeparator();
             effMenu.addItem('Show Outer Ring (Solid Classic)', () => {
@@ -3495,7 +3503,7 @@ class ContextMenuManager {
 
             effMenu.addItem('Lit Level Arc (Volume Ring)', () => {
                 c.properties.set('levelArc', !props.levelArc);
-                this.#invalidateScene(false);
+                this.#invalidateScene();
             }, { checked: props.levelArc });
             effMenu.addItem('Lit Tick Marks (Follow Volume)', () => {
                 c.properties.set('litTicks', !props.litTicks);
@@ -3650,12 +3658,12 @@ class ContextMenuManager {
         m.addItem('Clear Image Cache & Reload', () => {
             c.assetManager.clear();
             c.assetManager.getAvailableImages(true);
-            this.#invalidateScene(false);
+            this.#invalidateScene();
         });
         m.addItem('Reset Visual Settings to Defaults', () => {
             c.properties.resetVisuals(c.themes, c.state);
             c.themes.clearPreview();
-            this.#invalidateScene(true);
+            this.#invalidateScene();
             VolumeEngine.syncFromFoobar(c.state, c.properties.values);
             c.state.requestRepaint();
         });
@@ -3673,7 +3681,7 @@ class ContextMenuManager {
                 } catch {}
                 c.themes.seedDraftFromTheme(c.themes.get(c.properties.values.theme));
                 c.assetManager.clear();
-                this.#invalidateScene(true);
+                this.#invalidateScene();
                 VolumeEngine.syncFromFoobar(c.state, c.properties.values);
                 c.state.requestRepaint();
             }
@@ -3700,6 +3708,7 @@ class VolumeKnobController {
     #syncTooltip = null;
     #pauseFlash = true;
     #pauseTimer = null;
+    #startupTimer = null;
     #syncTipText = '';
 
     constructor() {
@@ -3743,7 +3752,8 @@ class VolumeKnobController {
         this.state.startAnimation();
         this.#updatePauseBlink();
 
-        window.SetTimeout(() => {
+        this.#startupTimer = window.SetTimeout(() => {
+            this.#startupTimer = null;
             if (this.#panelState === VolumeConstants.LIFECYCLE.SHUTDOWN) return;
             try { 
                 const res = this.themes.loadFromFile(this.properties.values.customThemeFile, this.properties, false, this.state);
@@ -4091,6 +4101,12 @@ class VolumeKnobController {
         }
     }
 
+    onPlaybackStateChange() {
+        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
+        this.#updatePauseBlink();
+        this.repaintLcdBtn();
+    }
+
     onMouseLbtnDown(x, y, mask) {
         if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
 
@@ -4281,6 +4297,7 @@ class VolumeKnobController {
 
     dispose() {
         this.#panelState = VolumeConstants.LIFECYCLE.SHUTDOWN;
+        if (this.#startupTimer) { window.ClearTimeout(this.#startupTimer); this.#startupTimer = null; }
         if (this.#notifyTimeout) window.ClearTimeout(this.#notifyTimeout);
         this.properties.persistSync(this.themes);
         this.state.cleanup();
