@@ -1,7 +1,7 @@
 'use strict';
 
 		  // ======= AUTHOR L.E.D. (AI-assisted) ========\\
-		 // ========  SMP 64bit Volume Knob V5.2  ========\\
+		 // ========  SMP 64bit Volume Knob V5.3  ========\\
 		// ======= Custom Theme Creator + JSON I/O ========\\
 
  // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('Volume Knob', { 
     author: 'L.E.D.', 
-    version: '5.2',
+    version: '5.3',
     features: { grab_focus: true } 
 });
 
@@ -3074,13 +3074,51 @@ class ContextMenuManager {
         const chosen = names[Math.floor(Math.random() * names.length)];
         let customDraftMixed = false;
 
+        const chosenTheme = this.controller.themes.get(chosen);
+        const rgbBg = GdiUtils.toRGB(chosenTheme.bg);
+        const lumBg = 0.299 * rgbBg[0] + 0.587 * rgbBg[1] + 0.114 * rgbBg[2];
+        const isPastel = chosen.toLowerCase().includes('pastel') || lumBg > 160;
+
+        // 70% chance for pastel/light themes to use a contrasting dark backplate
+        if (isPastel && Math.random() < 0.70) {
+            this.controller.themes.seedDraftFromTheme(chosenTheme);
+            customDraftMixed = true;
+
+            const darkBgOptions = [
+                GdiUtils.colour(22, 22, 22), // Satin Black
+                GdiUtils.colour(26, 28, 32), // Studio Console Charcoal
+                GdiUtils.colour(30, 28, 25), // Vintage Hi-Fi Dark
+                GdiUtils.colour(32, 32, 32), // Classic Dark Gray
+                GdiUtils.colour(20, 22, 26), // Deep Slate
+                // Deep dark tinted shades of the pastel color itself:
+                GdiUtils.colour(Math.round(rgbBg[0] * 0.13), Math.round(rgbBg[1] * 0.13), Math.round(rgbBg[2] * 0.13)),
+                GdiUtils.colour(Math.round(rgbBg[0] * 0.18), Math.round(rgbBg[1] * 0.18), Math.round(rgbBg[2] * 0.18))
+            ];
+            const darkBg = darkBgOptions[rand(0, darkBgOptions.length - 1)];
+            this.controller.themes.updateDraft('bg', darkBg);
+
+            // Ensure tick marks maintain clear contrast against the new dark backplate
+            const rgbTick = GdiUtils.toRGB(this.controller.themes.draftTheme.tick);
+            const lumTick = 0.299 * rgbTick[0] + 0.587 * rgbTick[1] + 0.114 * rgbTick[2];
+            if (lumTick < 140) {
+                this.controller.themes.updateDraft('tick', GdiUtils.colour(
+                    Math.min(255, Math.round(rgbTick[0] * 1.5 + 40)),
+                    Math.min(255, Math.round(rgbTick[1] * 1.5 + 40)),
+                    Math.min(255, Math.round(rgbTick[2] * 1.5 + 40))
+                ));
+            }
+        }
+
+        // 30% chance for dual-tone knob ring mixing
         if (Math.random() < 0.30) {
             const otherThemes = this.controller.themes.themes.filter(t => t.name !== chosen && t.name !== '~Preview');
             if (otherThemes.length > 0) {
                 const randOther = otherThemes[rand(0, otherThemes.length - 1)];
-                this.controller.themes.seedDraftFromTheme(this.controller.themes.get(chosen));
+                if (!customDraftMixed) {
+                    this.controller.themes.seedDraftFromTheme(chosenTheme);
+                    customDraftMixed = true;
+                }
                 this.controller.themes.updateDraft('knob', randOther.knob);
-                customDraftMixed = true;
             }
         }
 
@@ -3210,7 +3248,7 @@ class ContextMenuManager {
 
         const m = new MenuBuilder();
 
-        // 1. Theme
+        // 1. Theme (Top-Level Quick Access)
         m.addSubMenu('Theme', (themeMenu) => {
             for (const name of names) {
                 const isCustom = c.themes.get(name)?.custom;
@@ -3223,16 +3261,16 @@ class ContextMenuManager {
             }
             themeMenu.addSeparator();
 
-            themeMenu.addSubMenu('Settings & Themes (JSON)', (jsonMenu) => {
+            themeMenu.addSubMenu('Settings && Themes (JSON)', (jsonMenu) => {
                 const safeShort = GdiUtils.escapeMenuLabel(this.#shortPath(props.customThemeFile));
-                jsonMenu.addItem('Load Settings & Themes from JSON…', () => {
+                jsonMenu.addItem('Load Settings && Themes from JSON…', () => {
                     const path = GdiUtils.prompt('Enter the full path to your JSON configuration file:', 'Load Settings & Themes JSON', props.customThemeFile || '');
                     if (path?.trim()) this.#loadConfigFile(path, false);
                 });
                 jsonMenu.addItem(`Reload from last file${hasFile ? `  (${safeShort})` : ''}`, () => {
                     if (props.customThemeFile?.trim()) this.#loadConfigFile(props.customThemeFile, true);
                 }, { disabled: !hasFile });
-                jsonMenu.addItem('Save Settings & Custom Themes to JSON…', () => {
+                jsonMenu.addItem('Save Settings && Custom Themes to JSON…', () => {
                     const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Save Settings & Custom Themes', props.customThemeFile || 'profile\\volumeknob_config.json');
                     if (path?.trim()) {
                         const result = c.themes.saveToFile(path, null, c.properties);
@@ -3244,7 +3282,7 @@ class ContextMenuManager {
                         }
                     }
                 });
-                jsonMenu.addItem('Export All (Settings & All Themes)…', () => {
+                jsonMenu.addItem('Export All (Settings && All Themes)…', () => {
                     const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Export All Settings & Themes', 'profile\\volumeknob_all_config.json');
                     if (path?.trim()) {
                         const result = c.themes.saveToFile(path, '*', c.properties);
@@ -3277,6 +3315,8 @@ class ContextMenuManager {
                 creatorMenu.addItem('4. Set Tick Marks Color…', () => this.#doColorPicker('Tick Marks', 'tick'));
                 creatorMenu.addItem('5. Set Dial Marker (Pointer Color)...', () => this.#doColorPicker('Dial Marker (Pointer)', 'marker'));
                 creatorMenu.addSeparator();
+                creatorMenu.addItem('Save Custom Theme…', () => this.#doFinalizeTheme());
+                creatorMenu.addSeparator();
                 creatorMenu.addSubMenu('Remove Custom Theme…', (remMenu) => {
                     if (customs.length) {
                         for (const ct of customs) {
@@ -3289,402 +3329,415 @@ class ContextMenuManager {
             });
         });
 
-        // 2. Sync Styles
-        m.addSubMenu('Sync Styles', (syncMenu) => {
-            syncMenu.addSubMenu('LCD Themes (Peak & Timer)', (lcdMenu) => {
-                lcdMenu.addItem('Sync LCD Theme (PeakMeter & Timer)', () => {
-                    const next = !props.syncLcdTheme;
-                    c.properties.set('syncLcdTheme', next);
-                    if (next) {
-                        try { window.NotifyOthers('LcdThemeSync', c.properties.values.currentLcdTheme); } catch {}
-                    }
-                    c.showNotification(`LCD Theme Sync: ${next ? 'ON' : 'OFF'}`);
-                    window.Repaint();
-                }, { checked: props.syncLcdTheme });
-
-                lcdMenu.addItem('Show LCD Sync Button', () => {
-                    c.properties.set('showLcdSyncBtn', !props.showLcdSyncBtn);
-                    window.Repaint();
-                }, { checked: props.showLcdSyncBtn });
-
-                lcdMenu.addSeparator();
-                lcdMenu.addItem('Cycle Next LCD Theme', () => c.cycleLcdTheme(1));
-                lcdMenu.addItem('Cycle Previous LCD Theme', () => c.cycleLcdTheme(-1));
-
-                lcdMenu.addSubMenu('Select LCD Theme', (listMenu) => {
-                    const lcdCurIdx = VolumeConstants.LCD_THEMES.findIndex(t => t.name.toLowerCase() === String(props.currentLcdTheme).toLowerCase());
-                    VolumeConstants.LCD_THEMES.forEach((t, i) => {
-                        listMenu.addItem(t.name, () => c.setLcdThemeIndex(i), { radio: i === lcdCurIdx });
-                    });
-                });
-            });
-
-            syncMenu.addSeparator();
-            syncMenu.addSubMenu('Button Position', (posMenu) => {
-                posMenu.addItem('Top of Panel', () => { c.properties.set('syncBtnPosition', 'top'); window.Repaint(); }, { radio: props.syncBtnPosition !== 'bottom' });
-                posMenu.addItem('Bottom of Panel', () => { c.properties.set('syncBtnPosition', 'bottom'); window.Repaint(); }, { radio: props.syncBtnPosition === 'bottom' });
-            });
-            syncMenu.addSubMenu('LCD Button Side', (sideMenu) => {
-                sideMenu.addItem('Left', () => { c.properties.set('lcdBtnSide', 'left'); c.isLcdBtnHovered = false; window.Repaint(); }, { radio: props.lcdBtnSide === 'left' });
-                sideMenu.addItem('Right', () => { c.properties.set('lcdBtnSide', 'right'); c.isLcdBtnHovered = false; window.Repaint(); }, { radio: props.lcdBtnSide !== 'left' });
-            });
-            syncMenu.addItem('Show Button Text (LCD)', () => {
-                c.properties.set('syncBtnShowText', !props.syncBtnShowText);
-                window.Repaint();
-            }, { checked: props.syncBtnShowText });
-        });
-
-        // 3. Backplate Finish
-        m.addSubMenu('Backplate Finish', (bgMenu) => {
-            const bgModes = [
-                [VolumeConstants.BG_MODE.SOLID,     'Solid (Theme Color)'],
-                [VolumeConstants.BG_MODE.BRUSHED,   'Brushed Aluminum (Horizontal)'],
-                [VolumeConstants.BG_MODE.SANDBLAST, 'Sandblast Matte (Bead-Blasted)'],
-                [VolumeConstants.BG_MODE.SATIN,     'Satin Velvet (Smooth Matte)']
-            ];
-            for (const [mode, label] of bgModes) {
-                bgMenu.addItem(label, () => {
-                    c.properties.set('bgMode', mode);
-                    c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                    c.state.requestRepaint();
-                }, { radio: props.bgMode === mode });
-            }
-            bgMenu.addSeparator();
-            bgMenu.addSubMenu('Custom Image', (imgMenu) => {
-                if (availableImages.length === 0) {
-                    imgMenu.addItem('(No images in skins\\scripts\\VolumeKnob)', null, { disabled: true });
-                } else {
-                    for (const imgName of availableImages) {
-                        imgMenu.addItem(GdiUtils.escapeMenuLabel(imgName), () => {
-                            c.properties.set('customBgImage', imgName);
-                            c.properties.set('bgMode', VolumeConstants.BG_MODE.IMAGE);
+        // 2. View
+        m.addSubMenu('View', (viewMenu) => {
+            viewMenu.addSubMenu('Dial Sweep Range && Scaling', (rangeMenu) => {
+                const sweeps = [
+                    [270, '270° (Compact)'],
+                    [280, '280°'],
+                    [290, '290° (Default)'],
+                    [300, '300° (Wide)']
+                ];
+                for (const [deg, label] of sweeps) {
+                    rangeMenu.addItem(label, () => {
+                        if (deg !== props.sweepRange) {
+                            VolumeConfig.sweepRangeDeg = deg;
+                            c.properties.set('sweepRange', deg);
+                            c.state.invalidateGeometry();
                             c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                            VolumeEngine.syncFromFoobar(c.state, c.properties.values);
                             c.state.requestRepaint();
-                        }, { radio: props.bgMode === VolumeConstants.BG_MODE.IMAGE && props.customBgImage === imgName });
-                    }
+                        }
+                    }, { radio: props.sweepRange === deg });
                 }
-            });
-        });
-
-        // 4. Dial Face Finish
-        m.addSubMenu('Dial Face Finish', (dialMenu) => {
-            const dialModes = [
-                [VolumeConstants.DIAL_MODE.SOLID,      'Solid (Theme Inner Color)'],
-                [VolumeConstants.DIAL_MODE.CONCENTRIC, 'Concentric Micro-Groove (Hi-Fi Lathe)'],
-                [VolumeConstants.DIAL_MODE.KNURLED,    'Studio Fluted (3D Milled Console Rim)'],
-                [VolumeConstants.DIAL_MODE.BEADBLAST,  'Bead-Blasted Matte (Backplate Grain)'],
-                [VolumeConstants.DIAL_MODE.SANDBLAST,  'Sandblast (Grainy Dome)'],
-                [VolumeConstants.DIAL_MODE.STUDIO,     'Studio Dial (Convex Dome + Sandblast Core)'],
-                [VolumeConstants.DIAL_MODE.CARBON,     'Carbon Fibre Weave']
-            ];
-            for (const [mode, label] of dialModes) {
-                dialMenu.addItem(label, () => {
-                    DialPresets.apply(c.properties, mode);
-                    c.dialRenderer.invalidate();
-                    c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                rangeMenu.addSeparator();
+                rangeMenu.addItem('Volume Scale: Non-Linear (Hearing Optimized)', () => {
+                    c.properties.set('volumeScalingMode', 0);
+                    VolumeEngine.syncFromFoobar(c.state, c.properties.values);
                     c.state.requestRepaint();
-                }, { radio: props.dialMode === mode });
-            }
-            dialMenu.addSeparator();
-            dialMenu.addSubMenu('Custom Image', (imgMenu) => {
-                if (availableImages.length === 0) {
-                    imgMenu.addItem('(No images in skins\\scripts\\VolumeKnob)', null, { disabled: true });
-                } else {
-                    for (const imgName of availableImages) {
-                        imgMenu.addItem(GdiUtils.escapeMenuLabel(imgName), () => {
-                            c.properties.set('customDialImage', imgName);
-                            c.properties.set('dialMode', VolumeConstants.DIAL_MODE.IMAGE);
-                            DialPresets.normaliseMarker(c.properties, VolumeConstants.DIAL_MODE.IMAGE);
-                            c.dialRenderer.invalidate();
-                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                            c.state.requestRepaint();
-                        }, { radio: props.dialMode === VolumeConstants.DIAL_MODE.IMAGE && props.customDialImage === imgName });
-                    }
-                }
+                }, { radio: props.volumeScalingMode === 0 });
+                rangeMenu.addItem('Volume Scale: Linear dB (-100dB to 0dB)', () => {
+                    c.properties.set('volumeScalingMode', 1);
+                    VolumeEngine.syncFromFoobar(c.state, c.properties.values);
+                    c.state.requestRepaint();
+                }, { radio: props.volumeScalingMode === 1 });
             });
-            dialMenu.addSeparator();
-            dialMenu.addItem('Rotate Dial (Procedural & Custom Image)', () => {
+
+            viewMenu.addSeparator();
+            viewMenu.addItem('Rotate Dial (Procedural && Custom Image)', () => {
                 c.properties.set('spinDialImage', !props.spinDialImage);
                 c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
                 c.state.requestRepaint();
             }, { checked: props.spinDialImage });
-        });
-
-        // 5. Markers and Shadow
-        m.addSubMenu('Markers and Shadow', (effMenu) => {
-            effMenu.addItem('Ambient Occlusion (Dial Face Shadow)', () => {
-                c.properties.set('showDropShadow', !props.showDropShadow);
-                this.#invalidateScene();
-            }, { checked: props.showDropShadow });
-            effMenu.addSeparator();
-            effMenu.addItem('Show Outer Ring (Solid Classic)', () => {
+            viewMenu.addItem('Show Outer Ring (Solid Classic)', () => {
                 c.properties.set('showOuterRing', !props.showOuterRing);
                 c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
                 c.state.requestRepaint();
             }, { checked: props.showOuterRing });
-            effMenu.addSeparator();
-
-            effMenu.addSubMenu('Tick Mark Style', (tickMenu) => {
-                const tickLabels = [
-                    'Uniform Lines', 'Lines (Major & Minor)', 'Precision Dots / Pips',
-                    'Milled Studio Wedges (Blocks)', 'Precision Diamond Pips',
-                    'Laboratory Bounded Arc', 'Min / Max Text Arc', 'Precision Dots + Outer Arc'
-                ];
-                tickLabels.forEach((label, i) => {
-                    tickMenu.addItem(label, () => {
-                        c.properties.set('tickStyle', i);
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        c.state.requestRepaint();
-                    }, { radio: props.tickStyle === i });
-                });
-                tickMenu.addSeparator();
-                tickMenu.addItem(`Tick Margin Slider... (Current: ${props.tickMargin}px)`, () => {
-                    HudManager.activeSlider = 'TickMargin';
-                    HudManager.clearTimer();
-                    window.Repaint();
-                });
-                tickMenu.addItem(`Tick Size Slider... (Current: +${props.tickSizeBonus}%)`, () => {
-                    HudManager.activeSlider = 'TickSize';
-                    HudManager.clearTimer();
-                    window.Repaint();
-                });
-            });
-
-            effMenu.addSubMenu('Major Scale Markings (Large Ticks)', (majMenu) => {
-                const majLabels = [
-                    'None (All Uniform)',
-                    '0%, 50%, 100% (Min / Mid / Max)',
-                    '0%, 25%, 50%, 75%, 100% (Quarters)',
-                    'Every 10% (0, 10, 20... 100%)'
-                ];
-                majLabels.forEach((label, i) => {
-                    majMenu.addItem(label, () => {
-                        c.properties.set('majorTickInterval', i);
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        c.state.requestRepaint();
-                    }, { radio: props.majorTickInterval === i });
-                });
-            });
-
-            effMenu.addItem('Show Tick Marks', () => {
+            viewMenu.addItem('Show Tick Marks', () => {
                 c.properties.set('showTicks', !props.showTicks);
                 c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
                 c.state.requestRepaint();
             }, { checked: props.showTicks });
-            effMenu.addSeparator();
-
-            effMenu.addSubMenu('Dial Pointer Style', (ptrMenu) => {
-                const ptrItems = [
-                    [VolumeConstants.MARKER_STYLE.LINE,        'Standard Line',                              isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.CIRCLE,      'Dot',                                        isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.ARROW,       'Arrow Indicator',                            false],
-                    [VolumeConstants.MARKER_STYLE.SHORT,       'Short Line',                                 isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.BEVEL_WEDGE, 'Beveled Wedge (Stamped Recessed Chevron)',   isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.BEVEL_SLOT,  'Beveled Slot (Stamped Recessed Cavity)',     isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.VSHORT,      'Very Short Line (Studio Dial Only: 0.8 - 1.0 R)', !isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.FULL_LINE,   'Full Line (Center to 0.975 R)',              isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.LED_DOT,     'LED Dot (Glow Colour)',                      isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.GLOW_LINE,   'Glow Line (Glow Colour)',                    isStudioDial],
-                    [VolumeConstants.MARKER_STYLE.GROOVE,      'Recessed Groove (Glow Inlay)',               isStudioDial]
-                ];
-                for (const [styleId, label, disabled] of ptrItems) {
-                    ptrMenu.addItem(label, () => {
-                        c.properties.set('markerStyle', styleId);
-                        c.state.requestRepaint();
-                    }, { radio: props.markerStyle === styleId, disabled });
-                }
-            });
-
-            effMenu.addItem('Show Dial Pointer (Indicator)', () => {
+            viewMenu.addItem('Show Dial Pointer (Indicator)', () => {
                 c.properties.set('showDialMarker', !props.showDialMarker);
                 c.state.requestRepaint();
             }, { checked: props.showDialMarker });
-            effMenu.addSeparator();
 
-            effMenu.addItem('Lit Level Arc (Volume Ring)', () => {
-                c.properties.set('levelArc', !props.levelArc);
-                this.#invalidateScene();
-            }, { checked: props.levelArc });
-            effMenu.addItem('Lit Tick Marks (Follow Volume)', () => {
-                c.properties.set('litTicks', !props.litTicks);
-                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                c.state.requestRepaint();
-            }, { checked: props.litTicks });
+            viewMenu.addSeparator();
+            viewMenu.addSubMenu('Sync Styles', (syncMenu) => {
+                syncMenu.addSubMenu('LCD Themes (Peak && Timer)', (lcdMenu) => {
+                    lcdMenu.addItem('Sync LCD Theme (PeakMeter && Timer)', () => {
+                        const next = !props.syncLcdTheme;
+                        c.properties.set('syncLcdTheme', next);
+                        if (next) {
+                            try { window.NotifyOthers('LcdThemeSync', c.properties.values.currentLcdTheme); } catch {}
+                        }
+                        c.showNotification(`LCD Theme Sync: ${next ? 'ON' : 'OFF'}`);
+                        window.Repaint();
+                    }, { checked: props.syncLcdTheme });
 
-            effMenu.addSubMenu('Glow Colour (Arc, Ticks, Glow Pointers)', (glowMenu) => {
-                glowMenu.addItem('Pointer / Theme Colour', () => { c.properties.set('glowSource', 'theme'); c.state.requestRepaint(); }, { radio: props.glowSource === 'theme' });
-                glowMenu.addItem('LCD Theme Colour (follows Sync Styles)', () => { c.properties.set('glowSource', 'lcd'); c.state.requestRepaint(); }, { radio: props.glowSource === 'lcd' });
-                glowMenu.addItem('Custom Colour', () => { c.properties.set('glowSource', 'custom'); c.state.requestRepaint(); }, { radio: props.glowSource === 'custom' });
-                glowMenu.addSeparator();
-                glowMenu.addItem('Set Custom Glow Colour…', () => {
-                    const startArgb = (props.customGlowColor >>> 0) || c.themes.get(props.theme).marker;
-                    let picked = -1;
-                    try { picked = utils.ColourPicker(window.ID, startArgb); } catch { picked = -1; }
-                    if (picked !== -1) {
-                        const newArgb = (0xFF000000 | picked) >>> 0;
-                        if (newArgb !== startArgb) {
-                            c.properties.set('customGlowColor', newArgb);
-                            c.properties.set('glowSource', 'custom');
-                            c.state.requestRepaint();
+                    lcdMenu.addItem('Show LCD Sync Button', () => {
+                        c.properties.set('showLcdSyncBtn', !props.showLcdSyncBtn);
+                        window.Repaint();
+                    }, { checked: props.showLcdSyncBtn });
+
+                    lcdMenu.addSeparator();
+                    lcdMenu.addItem('Cycle Next LCD Theme', () => c.cycleLcdTheme(1));
+                    lcdMenu.addItem('Cycle Previous LCD Theme', () => c.cycleLcdTheme(-1));
+
+                    lcdMenu.addSubMenu('Select LCD Theme', (listMenu) => {
+                        const lcdCurIdx = VolumeConstants.LCD_THEMES.findIndex(t => t.name.toLowerCase() === String(props.currentLcdTheme).toLowerCase());
+                        VolumeConstants.LCD_THEMES.forEach((t, i) => {
+                            listMenu.addItem(t.name, () => c.setLcdThemeIndex(i), { radio: i === lcdCurIdx });
+                        });
+                    });
+                });
+
+                syncMenu.addSeparator();
+                syncMenu.addSubMenu('Button Position', (posMenu) => {
+                    posMenu.addItem('Top of Panel', () => { c.properties.set('syncBtnPosition', 'top'); window.Repaint(); }, { radio: props.syncBtnPosition !== 'bottom' });
+                    posMenu.addItem('Bottom of Panel', () => { c.properties.set('syncBtnPosition', 'bottom'); window.Repaint(); }, { radio: props.syncBtnPosition === 'bottom' });
+                });
+                syncMenu.addSubMenu('LCD Button Side', (sideMenu) => {
+                    sideMenu.addItem('Left', () => { c.properties.set('lcdBtnSide', 'left'); c.isLcdBtnHovered = false; window.Repaint(); }, { radio: props.lcdBtnSide === 'left' });
+                    sideMenu.addItem('Right', () => { c.properties.set('lcdBtnSide', 'right'); c.isLcdBtnHovered = false; window.Repaint(); }, { radio: props.lcdBtnSide !== 'left' });
+                });
+                syncMenu.addItem('Show Button Text (LCD)', () => {
+                    c.properties.set('syncBtnShowText', !props.syncBtnShowText);
+                    window.Repaint();
+                }, { checked: props.syncBtnShowText });
+            });
+        });
+
+        m.addSeparator();
+
+        // 3. Appearance
+        m.addSubMenu('Appearance', (appearMenu) => {
+            appearMenu.addSubMenu('Dial Face Finish', (dialMenu) => {
+                const dialModes = [
+                    [VolumeConstants.DIAL_MODE.SOLID,      'Solid (Theme Inner Color)'],
+                    [VolumeConstants.DIAL_MODE.CONCENTRIC, 'Concentric Micro-Groove (Hi-Fi Lathe)'],
+                    [VolumeConstants.DIAL_MODE.KNURLED,    'Studio Fluted (3D Milled Console Rim)'],
+                    [VolumeConstants.DIAL_MODE.BEADBLAST,  'Bead-Blasted Matte (Backplate Grain)'],
+                    [VolumeConstants.DIAL_MODE.SANDBLAST,  'Sandblast (Grainy Dome)'],
+                    [VolumeConstants.DIAL_MODE.STUDIO,     'Studio Dial (Convex Dome + Sandblast Core)'],
+                    [VolumeConstants.DIAL_MODE.CARBON,     'Carbon Fibre Weave']
+                ];
+                for (const [mode, label] of dialModes) {
+                    dialMenu.addItem(label, () => {
+                        DialPresets.apply(c.properties, mode);
+                        c.dialRenderer.invalidate();
+                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                        c.state.requestRepaint();
+                    }, { radio: props.dialMode === mode });
+                }
+                dialMenu.addSeparator();
+                dialMenu.addSubMenu('Custom Image', (imgMenu) => {
+                    if (availableImages.length === 0) {
+                        imgMenu.addItem('(No images in skins\\scripts\\VolumeKnob)', null, { disabled: true });
+                    } else {
+                        for (const imgName of availableImages) {
+                            imgMenu.addItem(GdiUtils.escapeMenuLabel(imgName), () => {
+                                c.properties.set('customDialImage', imgName);
+                                c.properties.set('dialMode', VolumeConstants.DIAL_MODE.IMAGE);
+                                DialPresets.normaliseMarker(c.properties, VolumeConstants.DIAL_MODE.IMAGE);
+                                c.dialRenderer.invalidate();
+                                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                                c.state.requestRepaint();
+                            }, { radio: props.dialMode === VolumeConstants.DIAL_MODE.IMAGE && props.customDialImage === imgName });
                         }
                     }
                 });
             });
-        });
 
-        // 6. Highlight & Specular Engine
-        m.addSubMenu('Highlight & Specular Engine', (lightMenu) => {
-            lightMenu.addItem('Enable Specular Highlights', () => {
-                c.properties.set('showHighlight', !props.showHighlight);
-                c.dialRenderer.invalidate();
-                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                c.state.requestRepaint();
-            }, { checked: props.showHighlight });
-            lightMenu.addSeparator();
-
-            lightMenu.addSubMenu('Specular Style', (styleMenu) => {
-                const lightStyles = [
-                    'Auto (Material Native - Physically Coupled)',
-                    'Dual Anisotropic Cones (Turned Lathe Sheen)',
-                    'Directional Soft Sheen (Full Dial Gradient)',
-                    'Linear Hairline Sheen (Brushed Metal Bar)',
-                    'Quad Cross Specular (4-Axis Diamond Sheen)',
-                    'Dual-Zone: Studio Key + Dark Ring + Soft Sheen',
-                    'Dual Anisotropic Cones + 0.98 Edge Micro-Bevel',
-                    'Convex Contour Dome Gradient (Centered)',
-                    'Concave Bowl Gradient (Centered)',
-                    'Studio Key Rim + Anisotropic Inner (0.618)',
-                    'Spun Metal (Turned Aluminum Texture)'
-                ];
-                lightStyles.forEach((label, i) => {
-                    styleMenu.addItem(label, () => {
-                        c.properties.set('dialLightStyle', i);
-                        c.dialRenderer.invalidate();
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        c.state.requestRepaint();
-                    }, { radio: props.dialLightStyle === i });
+            appearMenu.addSubMenu('Markers && Pointer', (markerMenu) => {
+                markerMenu.addSubMenu('Tick Mark Style', (tickMenu) => {
+                    const tickLabels = [
+                        'Uniform Lines', 'Lines (Major & Minor)', 'Precision Dots / Pips',
+                        'Milled Studio Wedges (Blocks)', 'Precision Diamond Pips',
+                        'Laboratory Bounded Arc', 'Min / Max Text Arc', 'Precision Dots + Outer Arc'
+                    ];
+                    tickLabels.forEach((label, i) => {
+                        tickMenu.addItem(GdiUtils.escapeMenuLabel(label), () => {
+                            c.properties.set('tickStyle', i);
+                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                            c.state.requestRepaint();
+                        }, { radio: props.tickStyle === i });
+                    });
+                    tickMenu.addSeparator();
+                    tickMenu.addItem(`Tick Margin Slider... (Current: ${props.tickMargin}px)`, () => {
+                        HudManager.activeSlider = 'TickMargin';
+                        HudManager.clearTimer();
+                        window.Repaint();
+                    });
+                    tickMenu.addItem(`Tick Size Slider... (Current: +${props.tickSizeBonus}%)`, () => {
+                        HudManager.activeSlider = 'TickSize';
+                        HudManager.clearTimer();
+                        window.Repaint();
+                    });
                 });
-            }, !props.showHighlight);
 
-            lightMenu.addSubMenu('Specular Position (360° Arc)', (angleMenu) => {
-                const angles = [
-                    [315, 'Top-Left (315° - Audio Console Standard)'],
-                    [0,   'Top / Overhead (0° - 12:00)'],
-                    [45,  'Top-Right (45° - 1:30)'],
-                    [90,  'Right / Side (90° - 3:00)'],
-                    [135, 'Bottom-Right (135° - 4:30)'],
-                    [180, 'Bottom / Underlit (180° - 6:00)'],
-                    [225, 'Bottom-Left (225° - 7:30)'],
-                    [270, 'Left / Side (270° - 9:00)']
-                ];
-                for (const [deg, label] of angles) {
-                    angleMenu.addItem(label, () => {
-                        c.properties.set('dialLightAngle', deg);
-                        c.dialRenderer.invalidate();
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        c.state.requestRepaint();
-                    }, { radio: props.dialLightAngle === deg });
-                }
-                angleMenu.addSeparator();
-                angleMenu.addItem(`Interactive 360° Arc Slider... (Current: ${props.dialLightAngle}°)`, () => {
-                    HudManager.activeSlider = 'LightAngle';
-                    HudManager.clearTimer();
-                    window.Repaint();
+                markerMenu.addSubMenu('Major Scale Markings (Large Ticks)', (majMenu) => {
+                    const majLabels = [
+                        'None (All Uniform)',
+                        '0%, 50%, 100% (Min / Mid / Max)',
+                        '0%, 25%, 50%, 75%, 100% (Quarters)',
+                        'Every 10% (0, 10, 20... 100%)'
+                    ];
+                    majLabels.forEach((label, i) => {
+                        majMenu.addItem(label, () => {
+                            c.properties.set('majorTickInterval', i);
+                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                            c.state.requestRepaint();
+                        }, { radio: props.majorTickInterval === i });
+                    });
                 });
-            }, !props.showHighlight);
 
-            lightMenu.addSubMenu('Specular Strength', (strMenu) => {
-                const strengths = [
-                    [0,   'Off (0%)'],
-                    [50,  'Subtle (50%)'],
-                    [100, 'Standard (100%)'],
-                    [150, 'Vivid (150%)'],
-                    [200, 'Maximum Sheen (200%)']
-                ];
-                for (const [val, label] of strengths) {
-                    strMenu.addItem(label, () => {
-                        c.properties.set('dialLightStrength', val);
-                        c.dialRenderer.invalidate();
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        c.state.requestRepaint();
-                    }, { radio: props.dialLightStrength === val });
-                }
-                strMenu.addSeparator();
-                strMenu.addItem(`Interactive Strength Slider... (Current: ${props.dialLightStrength}%)`, () => {
-                    HudManager.activeSlider = 'LightStrength';
-                    HudManager.clearTimer();
-                    window.Repaint();
-                });
-            }, !props.showHighlight);
-        });
-
-        // 7. Dial Sweep Range & Scaling
-        m.addSubMenu('Dial Sweep Range & Scaling', (rangeMenu) => {
-            const sweeps = [
-                [270, '270° (Compact)'],
-                [280, '280°'],
-                [290, '290° (Default)'],
-                [300, '300° (Wide)']
-            ];
-            for (const [deg, label] of sweeps) {
-                rangeMenu.addItem(label, () => {
-                    if (deg !== props.sweepRange) {
-                        VolumeConfig.sweepRangeDeg = deg;
-                        c.properties.set('sweepRange', deg);
-                        c.state.invalidateGeometry();
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                        c.state.requestRepaint();
+                markerMenu.addSeparator();
+                markerMenu.addSubMenu('Dial Pointer Style', (ptrMenu) => {
+                    const ptrItems = [
+                        [VolumeConstants.MARKER_STYLE.LINE,        'Standard Line',                              isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.CIRCLE,      'Dot',                                        isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.ARROW,       'Arrow Indicator',                            false],
+                        [VolumeConstants.MARKER_STYLE.SHORT,       'Short Line',                                 isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.BEVEL_WEDGE, 'Beveled Wedge (Stamped Recessed Chevron)',   isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.BEVEL_SLOT,  'Beveled Slot (Stamped Recessed Cavity)',     isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.VSHORT,      'Very Short Line (Studio Dial Only: 0.8 - 1.0 R)', !isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.FULL_LINE,   'Full Line (Center to 0.975 R)',              isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.LED_DOT,     'LED Dot (Glow Colour)',                      isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.GLOW_LINE,   'Glow Line (Glow Colour)',                    isStudioDial],
+                        [VolumeConstants.MARKER_STYLE.GROOVE,      'Recessed Groove (Glow Inlay)',               isStudioDial]
+                    ];
+                    for (const [styleId, label, disabled] of ptrItems) {
+                        ptrMenu.addItem(label, () => {
+                            c.properties.set('markerStyle', styleId);
+                            c.state.requestRepaint();
+                        }, { radio: props.markerStyle === styleId, disabled });
                     }
-                }, { radio: props.sweepRange === deg });
-            }
-            rangeMenu.addSeparator();
-            rangeMenu.addItem('Volume Scale: Non-Linear (Hearing Optimized)', () => {
-                c.properties.set('volumeScalingMode', 0);
-                VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                c.state.requestRepaint();
-            }, { radio: props.volumeScalingMode === 0 });
-            rangeMenu.addItem('Volume Scale: Linear dB (-100dB to 0dB)', () => {
-                c.properties.set('volumeScalingMode', 1);
-                VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                c.state.requestRepaint();
-            }, { radio: props.volumeScalingMode === 1 });
+                });
+
+                markerMenu.addSeparator();
+                markerMenu.addItem('Lit Level Arc (Volume Ring)', () => {
+                    c.properties.set('levelArc', !props.levelArc);
+                    this.#invalidateScene();
+                }, { checked: props.levelArc });
+                markerMenu.addItem('Lit Tick Marks (Follow Volume)', () => {
+                    c.properties.set('litTicks', !props.litTicks);
+                    c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                    c.state.requestRepaint();
+                }, { checked: props.litTicks });
+            });
+
+            appearMenu.addSubMenu('Colours', (coloursMenu) => {
+                coloursMenu.addSubMenu('Glow Colour (Arc, Ticks, Glow Pointers)', (glowMenu) => {
+                    glowMenu.addItem('Pointer / Theme Colour', () => { c.properties.set('glowSource', 'theme'); c.state.requestRepaint(); }, { radio: props.glowSource === 'theme' });
+                    glowMenu.addItem('LCD Theme Colour (follows Sync Styles)', () => { c.properties.set('glowSource', 'lcd'); c.state.requestRepaint(); }, { radio: props.glowSource === 'lcd' });
+                    glowMenu.addItem('Custom Colour', () => { c.properties.set('glowSource', 'custom'); c.state.requestRepaint(); }, { radio: props.glowSource === 'custom' });
+                    glowMenu.addSeparator();
+                    glowMenu.addItem('Set Custom Glow Colour…', () => {
+                        const startArgb = (props.customGlowColor >>> 0) || c.themes.get(props.theme).marker;
+                        let picked = -1;
+                        try { picked = utils.ColourPicker(window.ID, startArgb); } catch { picked = -1; }
+                        if (picked !== -1) {
+                            const newArgb = (0xFF000000 | picked) >>> 0;
+                            if (newArgb !== startArgb) {
+                                c.properties.set('customGlowColor', newArgb);
+                                c.properties.set('glowSource', 'custom');
+                                c.state.requestRepaint();
+                            }
+                        }
+                    });
+                });
+            });
+
+            appearMenu.addSeparator();
+
+            appearMenu.addSubMenu('Background (Backplate Finish)', (bgMenu) => {
+                const bgModes = [
+                    [VolumeConstants.BG_MODE.SOLID,     'Solid (Theme Color)'],
+                    [VolumeConstants.BG_MODE.BRUSHED,   'Brushed Aluminum (Horizontal)'],
+                    [VolumeConstants.BG_MODE.SANDBLAST, 'Sandblast Matte (Bead-Blasted)'],
+                    [VolumeConstants.BG_MODE.SATIN,     'Satin Velvet (Smooth Matte)']
+                ];
+                for (const [mode, label] of bgModes) {
+                    bgMenu.addItem(label, () => {
+                        c.properties.set('bgMode', mode);
+                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                        c.state.requestRepaint();
+                    }, { radio: props.bgMode === mode });
+                }
+                bgMenu.addSeparator();
+                bgMenu.addSubMenu('Custom Image', (imgMenu) => {
+                    if (availableImages.length === 0) {
+                        imgMenu.addItem('(No images in skins\\scripts\\VolumeKnob)', null, { disabled: true });
+                    } else {
+                        for (const imgName of availableImages) {
+                            imgMenu.addItem(GdiUtils.escapeMenuLabel(imgName), () => {
+                                c.properties.set('customBgImage', imgName);
+                                c.properties.set('bgMode', VolumeConstants.BG_MODE.IMAGE);
+                                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                                c.state.requestRepaint();
+                            }, { radio: props.bgMode === VolumeConstants.BG_MODE.IMAGE && props.customBgImage === imgName });
+                        }
+                    }
+                });
+            });
+
+            appearMenu.addSubMenu('Overlays && FX', (fxMenu) => {
+                fxMenu.addItem('Ambient Occlusion (Dial Face Shadow)', () => {
+                    c.properties.set('showDropShadow', !props.showDropShadow);
+                    this.#invalidateScene();
+                }, { checked: props.showDropShadow });
+                fxMenu.addSeparator();
+
+                fxMenu.addItem('Enable Specular Highlights', () => {
+                    c.properties.set('showHighlight', !props.showHighlight);
+                    c.dialRenderer.invalidate();
+                    c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                    c.state.requestRepaint();
+                }, { checked: props.showHighlight });
+                fxMenu.addSeparator();
+
+                fxMenu.addSubMenu('Specular Style', (styleMenu) => {
+                    const lightStyles = [
+                        'Auto (Material Native - Physically Coupled)',
+                        'Dual Anisotropic Cones (Turned Lathe Sheen)',
+                        'Directional Soft Sheen (Full Dial Gradient)',
+                        'Linear Hairline Sheen (Brushed Metal Bar)',
+                        'Quad Cross Specular (4-Axis Diamond Sheen)',
+                        'Dual-Zone: Studio Key + Dark Ring + Soft Sheen',
+                        'Dual Anisotropic Cones + 0.98 Edge Micro-Bevel',
+                        'Convex Contour Dome Gradient (Centered)',
+                        'Concave Bowl Gradient (Centered)',
+                        'Studio Key Rim + Anisotropic Inner (0.618)',
+                        'Spun Metal (Turned Aluminum Texture)'
+                    ];
+                    lightStyles.forEach((label, i) => {
+                        styleMenu.addItem(label, () => {
+                            c.properties.set('dialLightStyle', i);
+                            c.dialRenderer.invalidate();
+                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                            c.state.requestRepaint();
+                        }, { radio: props.dialLightStyle === i });
+                    });
+                }, !props.showHighlight);
+
+                fxMenu.addSubMenu('Specular Position (360° Arc)', (angleMenu) => {
+                    const angles = [
+                        [315, 'Top-Left (315° - Audio Console Standard)'],
+                        [0,   'Top / Overhead (0° - 12:00)'],
+                        [45,  'Top-Right (45° - 1:30)'],
+                        [90,  'Right / Side (90° - 3:00)'],
+                        [135, 'Bottom-Right (135° - 4:30)'],
+                        [180, 'Bottom / Underlit (180° - 6:00)'],
+                        [225, 'Bottom-Left (225° - 7:30)'],
+                        [270, 'Left / Side (270° - 9:00)']
+                    ];
+                    for (const [deg, label] of angles) {
+                        angleMenu.addItem(label, () => {
+                            c.properties.set('dialLightAngle', deg);
+                            c.dialRenderer.invalidate();
+                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                            c.state.requestRepaint();
+                        }, { radio: props.dialLightAngle === deg });
+                    }
+                    angleMenu.addSeparator();
+                    angleMenu.addItem(`Interactive 360° Arc Slider... (Current: ${props.dialLightAngle}°)`, () => {
+                        HudManager.activeSlider = 'LightAngle';
+                        HudManager.clearTimer();
+                        window.Repaint();
+                    });
+                }, !props.showHighlight);
+
+                fxMenu.addSubMenu('Specular Strength', (strMenu) => {
+                    const strengths = [
+                        [0,   'Off (0%)'],
+                        [50,  'Subtle (50%)'],
+                        [100, 'Standard (100%)'],
+                        [150, 'Vivid (150%)'],
+                        [200, 'Maximum Sheen (200%)']
+                    ];
+                    for (const [val, label] of strengths) {
+                        strMenu.addItem(label, () => {
+                            c.properties.set('dialLightStrength', val);
+                            c.dialRenderer.invalidate();
+                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
+                            c.state.requestRepaint();
+                        }, { radio: props.dialLightStrength === val });
+                    }
+                    strMenu.addSeparator();
+                    strMenu.addItem(`Interactive Strength Slider... (Current: ${props.dialLightStrength}%)`, () => {
+                        HudManager.activeSlider = 'LightStrength';
+                        HudManager.clearTimer();
+                        window.Repaint();
+                    });
+                }, !props.showHighlight);
+            });
         });
 
-        m.addSeparator();
-        m.addItem('Randomize', () => this.doRandom());
+        m.addItem('Randomizer (Ctrl+Left Click)', () => this.doRandom());
         m.addItem('Save Custom Theme…', () => this.#doFinalizeTheme());
+
         m.addSeparator();
-        m.addItem('Clear Image Cache & Reload', () => {
-            c.assetManager.clear();
-            c.assetManager.getAvailableImages(true);
-            this.#invalidateScene();
-        });
-        m.addItem('Reset Visual Settings to Defaults', () => {
-            c.properties.resetVisuals(c.themes, c.state);
-            c.themes.clearPreview();
-            this.#invalidateScene();
-            VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-            c.state.requestRepaint();
-        });
-        m.addItem('Factory Reset (All Settings & Themes)...', () => {
-            const confirm = GdiUtils.prompt('Type YES to perform a factory reset (resets all settings, custom images and theme paths):', 'Confirm Factory Reset', '');
-            if (confirm?.toUpperCase() === 'YES') {
-                c.properties.resetAll(c.themes, c.state);
-                c.themes.clearPreview();
-                for (const ct of [...c.themes.customThemes]) {
-                    c.themes.removeCustom(ct.name);
-                }
-                try {
-                    window.SetProperty('VolumeKnob.CustomThemes', null);
-                    window.SetProperty('VolumeKnob.DraftTheme', null);
-                } catch {}
-                c.themes.seedDraftFromTheme(c.themes.get(c.properties.values.theme));
+
+        // 4. Artwork
+        m.addSubMenu('Artwork', (artMenu) => {
+            artMenu.addItem('Clear Image Cache && Reload', () => {
                 c.assetManager.clear();
+                c.assetManager.getAvailableImages(true);
+                this.#invalidateScene();
+            });
+        });
+
+        // 5. Maintenance
+        m.addSubMenu('Maintenance', (maintMenu) => {
+            maintMenu.addItem('Reset Visual Settings to Defaults', () => {
+                c.properties.resetVisuals(c.themes, c.state);
+                c.themes.clearPreview();
                 this.#invalidateScene();
                 VolumeEngine.syncFromFoobar(c.state, c.properties.values);
                 c.state.requestRepaint();
-            }
+            });
+            maintMenu.addItem('Factory Reset (All Settings && Themes)...', () => {
+                const confirm = GdiUtils.prompt('Type YES to perform a factory reset (resets all settings, custom images and theme paths):', 'Confirm Factory Reset', '');
+                if (confirm?.toUpperCase() === 'YES') {
+                    c.properties.resetAll(c.themes, c.state);
+                    c.themes.clearPreview();
+                    for (const ct of [...c.themes.customThemes]) {
+                        c.themes.removeCustom(ct.name);
+                    }
+                    try {
+                        window.SetProperty('VolumeKnob.CustomThemes', null);
+                        window.SetProperty('VolumeKnob.DraftTheme', null);
+                    } catch {}
+                    c.themes.seedDraftFromTheme(c.themes.get(c.properties.values.theme));
+                    c.assetManager.clear();
+                    this.#invalidateScene();
+                    VolumeEngine.syncFromFoobar(c.state, c.properties.values);
+                    c.state.requestRepaint();
+                }
+            });
         });
 
         const selected = m.track(x, y);
