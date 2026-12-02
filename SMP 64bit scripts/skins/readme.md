@@ -217,7 +217,7 @@ bug fix's
 
 | Control | Function |
 |------|------|
-| Mouse Scroll | Adjust opacity and slider values |
+| Mouse Scroll or Arrorw keys | Adjust opacity and slider values |
 | Right Click | Panel configuration options |
 
 ---
