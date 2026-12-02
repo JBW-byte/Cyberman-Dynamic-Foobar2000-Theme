@@ -1,7 +1,7 @@
 'use strict';
 
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Peakmeter V2.8 =======- \\
+		     // -======= SMP 64bit Peakmeter V2.9 =======- \\
 		    // -===== Peakmeter + Spectrum Analyzer ======- \\
  
     // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('SMP 64bit LCD Peak Meter VFX', { 
     author: 'L.E.D.', 
-    version: '2.8', 
+    version: '2.9', 
     features: { grab_focus: true } 
 });
 
@@ -2838,8 +2838,8 @@ class MenuManager {
 
         const menu = new MenuBuilder();
 
-        // 1. Theme
-        menu.addSubMenu('Theme', (themeMenu) => {
+        // 1. Colours (Themes) (Top-Level Quick Access)
+        menu.addSubMenu('Colours (Themes)', (themeMenu) => {
             themeMenu.addItem('Sync Theme', () => {
                 const nextSync = !props.syncTheme;
                 this.main.properties.set('syncTheme', nextSync);
@@ -2906,127 +2906,174 @@ class MenuManager {
             });
         });
 
-        // 2. Display Mode
-        menu.addSubMenu('Display Mode', (displayModeMenu) => {
-            for (const mode of MeterConstants.DISPLAY_MODE_OPTIONS) {
-                displayModeMenu.addItem(mode, () => {
-                    this.main.properties.set('displayMode', mode);
-                    this.main.properties.set('layout', mode === 'Peak Meter' ? 'Horizontal' : 'Vertical');
-                    this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
-                    this.main.ensureTimer();
-                }, { radio: props.displayMode === mode });
-            }
-        });
+        // 2. View
+        menu.addSubMenu('View', (viewMenu) => {
+            viewMenu.addSubMenu('Display Mode', (displayModeMenu) => {
+                for (const mode of MeterConstants.DISPLAY_MODE_OPTIONS) {
+                    displayModeMenu.addItem(mode, () => {
+                        this.main.properties.set('displayMode', mode);
+                        this.main.properties.set('layout', mode === 'Peak Meter' ? 'Horizontal' : 'Vertical');
+                        this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
+                        this.main.ensureTimer();
+                    }, { radio: props.displayMode === mode });
+                }
+            });
 
-        // 3. Quality preset
-        menu.addSubMenu('Quality preset', (qualityMenu) => {
-            for (const q of MeterConstants.QUALITY_PRESET_OPTIONS) {
-                qualityMenu.addItem(q, () => {
-                    this.main.properties.applyQualityPreset(q);
-                    this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
-                    this.main.left.reset();
-                    this.main.right.reset();
-                    this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
-                }, { radio: props.qualityPreset === q });
-            }
-        });
+            viewMenu.addSubMenu('Layout', (layoutMenu) => {
+                for (const lay of MeterConstants.LAYOUT_OPTIONS) {
+                    layoutMenu.addItem(lay, () => {
+                        this.main.properties.set('layout', lay);
+                        this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
+                    }, { radio: props.layout === lay });
+                }
+            });
 
-        // 4. Layout
-        menu.addSubMenu('Layout', (layoutMenu) => {
-            for (const lay of MeterConstants.LAYOUT_OPTIONS) {
-                layoutMenu.addItem(lay, () => {
-                    this.main.properties.set('layout', lay);
-                    this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
-                }, { radio: props.layout === lay });
-            }
-        });
+            viewMenu.addSubMenu('Quality Preset', (qualityMenu) => {
+                for (const q of MeterConstants.QUALITY_PRESET_OPTIONS) {
+                    qualityMenu.addItem(q, () => {
+                        this.main.properties.applyQualityPreset(q);
+                        this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
+                        this.main.left.reset();
+                        this.main.right.reset();
+                        this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
+                    }, { radio: props.qualityPreset === q });
+                }
+            });
 
-        // 5. Spectrum Bars
-        menu.addSubMenu('Spectrum Bars', (spectrumBarsMenu) => {
-            for (const cnt of MeterConstants.SPECTRUM_BAR_COUNTS) {
-                spectrumBarsMenu.addItem(`${cnt} bars`, () => {
-                    this.main.properties.set('spectrumBars', cnt);
-                    this.main.spectrumAnalyzer.setBarCount(cnt);
-                }, { radio: props.spectrumBars === cnt, disabled: !isSpectrum });
-            }
-        }, !isSpectrum);
+            viewMenu.addSeparator();
 
-        // 6. Segment count
-        menu.addSubMenu('Segment count', (segmentMenu) => {
-            for (const seg of MeterConstants.SEGMENT_COUNTS) {
-                segmentMenu.addItem(String(seg), () => {
-                    this.main.properties.set('segments', seg);
+            viewMenu.addSubMenu('Spectrum Bars', (spectrumBarsMenu) => {
+                for (const cnt of MeterConstants.SPECTRUM_BAR_COUNTS) {
+                    spectrumBarsMenu.addItem(`${cnt} bars`, () => {
+                        this.main.properties.set('spectrumBars', cnt);
+                        this.main.spectrumAnalyzer.setBarCount(cnt);
+                    }, { radio: props.spectrumBars === cnt, disabled: !isSpectrum });
+                }
+            }, !isSpectrum);
+
+            viewMenu.addSubMenu('Segment Count', (segmentMenu) => {
+                for (const seg of MeterConstants.SEGMENT_COUNTS) {
+                    segmentMenu.addItem(String(seg), () => {
+                        this.main.properties.set('segments', seg);
+                        this.main.invalidateCaches({ geometry: true, background: true, foreground: true, spectrum: true });
+                    }, { radio: props.segments === seg });
+                }
+            }, props.flatMode);
+
+            viewMenu.addSubMenu('Over-Range Segments', (extraSegMenu) => {
+                const extraLabels = ['None', '+1 dB', '+1 dB  –  +2 dB', '+1 dB  –  +2 dB  –  +3 dB'];
+                const curExtra = GdiUtils.clamp(props.extraSegments || 0, 0, 3);
+                extraLabels.forEach((lbl, i) => {
+                    extraSegMenu.addItem(lbl, () => {
+                        this.main.properties.set('extraSegments', i);
+                        this.main.invalidateCaches({ geometry: true, background: true, foreground: true });
+                        this.main.left.reset();
+                        this.main.right.reset();
+                    }, { radio: curExtra === i, disabled: isSpectrum });
+                });
+            }, props.flatMode || isSpectrum);
+
+            viewMenu.addSubMenu('Flat Mode', (flatModeMenu) => {
+                flatModeMenu.addItem('Enable Flat Mode', () => {
+                    const turningOn = !props.flatMode;
+                    this.main.properties.set('flatMode', turningOn);
+                    if (turningOn) {
+                        this.main.properties.extraSegmentsPreFlat = props.extraSegments;
+                        if (props.extraSegments !== 0) {
+                            this.main.properties.set('extraSegments', 0);
+                            this.main.left.reset();
+                            this.main.right.reset();
+                        }
+                    } else {
+                        const restore = this.main.properties.extraSegmentsPreFlat || 0;
+                        if (restore !== 0) {
+                            this.main.properties.set('extraSegments', restore);
+                            this.main.left.reset();
+                            this.main.right.reset();
+                        }
+                        this.main.properties.extraSegmentsPreFlat = 0;
+                    }
                     this.main.invalidateCaches({ geometry: true, background: true, foreground: true, spectrum: true });
-                }, { radio: props.segments === seg });
-            }
-        }, props.flatMode);
+                }, { checked: props.flatMode });
+                flatModeMenu.addSeparator();
+
+                const gradStyles = [
+                    'Solid Fill  (no gradient)',
+                    'Gradient Fill  (LED strip)',
+                    'Gradient Fill  (cross full)',
+                    'Gradient Fill  (cross full variant)',
+                    'Gradient Fill  (cross blend)',
+                    'Gradient Fill  (full gradient)'
+                ];
+                const curGrad = GdiUtils.clamp(props.flatGradient, 0, MeterConstants.GRADIENT_STYLE_MAX);
+                gradStyles.forEach((lbl, i) => {
+                    flatModeMenu.addItem(lbl, () => {
+                        this.main.properties.set('flatGradient', i);
+                        this.main.invalidateCaches({ background: true, foreground: true, spectrum: true });
+                    }, { radio: props.flatMode && curGrad === i, disabled: !props.flatMode });
+                });
+            });
+
+            viewMenu.addSeparator();
+
+            viewMenu.addSubMenu('Meter Mode', (modeMenu) => {
+                for (const mm of MeterConstants.METER_MODE_OPTIONS) {
+                    modeMenu.addItem(mm, () => this.main.properties.set('meterMode', mm), { radio: props.meterMode === mm });
+                }
+            }, isSpectrum);
+
+            viewMenu.addSubMenu('Meter Range (0 dB ceiling)', (rangeMenu) => {
+                for (const mr of MeterConstants.METER_RANGE_OPTIONS) {
+                    rangeMenu.addItem(`${mr} dB to 0 dB`, () => {
+                        this.main.properties.set('meterRange', mr);
+                        this.main.properties.set('extraSegments', 0);
+                        this.main.invalidateCaches({ geometry: true, background: true, foreground: true });
+                        this.main.left.reset();
+                        this.main.right.reset();
+                    }, { radio: props.meterRange === mr });
+                }
+            }, isSpectrum);
+
+            viewMenu.addSubMenu('Attack', (attackMenu) => {
+                for (const spd of MeterConstants.SPEED_OPTIONS) {
+                    attackMenu.addItem(spd, () => this.main.properties.set('attack', spd), { radio: props.attack === spd });
+                }
+            });
+
+            viewMenu.addSubMenu('Release', (releaseMenu) => {
+                for (const spd of MeterConstants.SPEED_OPTIONS) {
+                    releaseMenu.addItem(spd, () => this.main.properties.set('release', spd), { radio: props.release === spd });
+                }
+            });
+
+            viewMenu.addItem('Peak Hold', () => {
+                this.main.properties.set('peakHold', !props.peakHold);
+            }, { checked: props.peakHold });
+
+            viewMenu.addItem(`Peak Hold Time…  (${(props.peakHoldMs / 1000).toFixed(1)} s)`, () => {
+                const value = GdiUtils.prompt(`Enter peak-hold time in milliseconds (${MeterConstants.PEAK_HOLD_MIN_MS}–${MeterConstants.PEAK_HOLD_MAX_MS}):`, 'Peak Hold Time', String(props.peakHoldMs));
+                if (value !== null && value.trim() !== '') {
+                    const n = Number(value);
+                    if (Number.isFinite(n)) {
+                        const ms = GdiUtils.clamp(Math.round(n), MeterConstants.PEAK_HOLD_MIN_MS, MeterConstants.PEAK_HOLD_MAX_MS);
+                        this.main.properties.set('peakHoldMs', ms);
+                    }
+                }
+            }, { disabled: isSpectrum });
+
+            viewMenu.addSeparator();
+
+            viewMenu.addItem('Show dB scale && L/R labels', () => {
+                this.main.properties.set('showMarkers', !props.showMarkers);
+                this.main.invalidateCaches({ geometry: true, background: true, effect: true });
+            }, { checked: props.showMarkers, disabled: isSpectrum });
+        });
 
         menu.addSeparator();
 
-        // 7. Appearance
+        // 3. Appearance
         menu.addSubMenu('Appearance', (appearanceMenu) => {
-            appearanceMenu.addSubMenu('Bezel / Overlay', (bezelMenu) => {
-                const bezelFolder = String(props.bezelFolder || '');
-                const bezelNames = this.main.listBezelNames();
-                const hasBezelFolder = Boolean(bezelFolder && bezelFolder.trim() !== '');
-                const curFileClean = (props.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
-                const currentIdx = (props.bezelEnabled && curFileClean)
-                    ? bezelNames.findIndex(n => n.toLowerCase().replace(/\.[^/.]+$/, '') === curFileClean)
-                    : -1;
-
-                bezelMenu.addItem('Enable Bezel / Overlay', () => {
-                    this.main.properties.set('bezelEnabled', !props.bezelEnabled);
-                    if (this.main.properties.values.bezelEnabled && !this.main.properties.values.bezelFile && bezelNames.length > 0) {
-                        this.main.properties.set('bezelFile', bezelNames[0]);
-                    }
-                    this.main.loadBezel();
-                }, { checked: props.bezelEnabled });
-                bezelMenu.addSeparator();
-
-                bezelMenu.addItem('None (No Bezel)', () => {
-                    this.main.properties.set('bezelEnabled', false);
-                    this.main.properties.set('bezelFile', '');
-                    this.main.loadBezel();
-                }, { radio: currentIdx < 0 });
-
-                bezelNames.forEach((name, i) => {
-                    bezelMenu.addItem(GdiUtils.escapeMenuLabel(name), () => {
-                        this.main.properties.set('bezelEnabled', true);
-                        this.main.properties.set('bezelFile', name);
-                        this.main.loadBezel();
-                    }, { radio: currentIdx === i });
-                });
-
-                bezelMenu.addSeparator();
-                const safeBezelShort = GdiUtils.escapeMenuLabel(this.#shortPath(bezelFolder));
-                bezelMenu.addItem(`Set Bezel Folder…${hasBezelFolder ? `  (${safeBezelShort})` : ''}`, () => {
-                    const path = GdiUtils.prompt('Enter folder path containing bezel images:', 'Set Bezel Folder', this.main.properties.values.bezelFolder || 'profile\\skins\\overlay');
-                    if (path) {
-                        const cleaned = GdiUtils.sanitizePath(path);
-                        const resolved = GdiUtils.resolveProfilePath(cleaned);
-                        if (resolved && utils.IsDirectory(resolved)) {
-                            this.main.properties.set('bezelFolder', cleaned, true);
-                            this.main.invalidateBezelCache();
-                            this.main.properties.set('bezelEnabled', false, true);
-                            this.main.properties.set('bezelFile', '', true);
-                            this.main.loadBezel();
-                        }
-                    }
-                });
-                bezelMenu.addItem('Reload Bezel List', () => {
-                    this.main.invalidateBezelCache();
-                    this.main.getBezelImages(true);
-                    this.main.loadBezel();
-                });
-
-                bezelMenu.addSeparator();
-                bezelMenu.addItem(`Left padding…  (${props.padLeft}px)`,   () => { this.main.opacitySliderTarget = 'PadLeft'; });
-                bezelMenu.addItem(`Right padding…  (${props.padRight}px)`, () => { this.main.opacitySliderTarget = 'PadRight'; });
-                bezelMenu.addItem(`Top padding…  (${props.padTop}px)`,     () => { this.main.opacitySliderTarget = 'PadTop'; });
-                bezelMenu.addItem(`Bottom padding…  (${props.padBottom}px)`,() => { this.main.opacitySliderTarget = 'PadBottom'; });
-            });
-
-            appearanceMenu.addSubMenu('Overlay Settings', (overlaySettingsMenu) => {
+            appearanceMenu.addSubMenu('Overlays & FX', (overlaySettingsMenu) => {
                 MeterConstants.OPACITY_SLIDER_TARGETS.slice(0, 4).forEach((target, i) => {
                     const toggleKey = MeterConstants.OPACITY_TOGGLE_KEYS[target];
                     const opacity = props[MeterConstants.OPACITY_VALUE_KEYS[target]];
@@ -3043,189 +3090,125 @@ class MenuManager {
                         this.main.opacitySliderTarget = target;
                     });
                 });
+
+                overlaySettingsMenu.addSeparator();
+                for (let idx = 4; idx < MeterConstants.OPACITY_SLIDER_TARGETS.length; idx++) {
+                    const target = MeterConstants.OPACITY_SLIDER_TARGETS[idx];
+                    const opacity = props[MeterConstants.OPACITY_VALUE_KEYS[target]];
+                    overlaySettingsMenu.addItem(`Adjust ${labels[target]} Opacity...  (${pct(opacity)})`, () => {
+                        this.main.opacitySliderTarget = target;
+                    });
+                }
             });
 
-            appearanceMenu.addSeparator();
-            for (let idx = 4; idx < MeterConstants.OPACITY_SLIDER_TARGETS.length; idx++) {
-                const target = MeterConstants.OPACITY_SLIDER_TARGETS[idx];
-                const opacity = props[MeterConstants.OPACITY_VALUE_KEYS[target]];
-                appearanceMenu.addItem(`Adjust ${labels[target]} Opacity...  (${pct(opacity)})`, () => {
-                    this.main.opacitySliderTarget = target;
+            appearanceMenu.addSubMenu('Frame / Padding', (frameMenu) => {
+                frameMenu.addSubMenu('Bezel / Overlay', (bezelMenu) => {
+                    const bezelFolder = String(props.bezelFolder || '');
+                    const bezelNames = this.main.listBezelNames();
+                    const hasBezelFolder = Boolean(bezelFolder && bezelFolder.trim() !== '');
+                    const curFileClean = (props.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
+                    const currentIdx = (props.bezelEnabled && curFileClean)
+                        ? bezelNames.findIndex(n => n.toLowerCase().replace(/\.[^/.]+$/, '') === curFileClean)
+                        : -1;
+
+                    bezelMenu.addItem('Enable Bezel / Overlay', () => {
+                        this.main.properties.set('bezelEnabled', !props.bezelEnabled);
+                        if (this.main.properties.values.bezelEnabled && !this.main.properties.values.bezelFile && bezelNames.length > 0) {
+                            this.main.properties.set('bezelFile', bezelNames[0]);
+                        }
+                        this.main.loadBezel();
+                    }, { checked: props.bezelEnabled });
+                    bezelMenu.addSeparator();
+
+                    bezelMenu.addItem('None (No Bezel)', () => {
+                        this.main.properties.set('bezelEnabled', false);
+                        this.main.properties.set('bezelFile', '');
+                        this.main.loadBezel();
+                    }, { radio: currentIdx < 0 });
+
+                    bezelNames.forEach((name, i) => {
+                        bezelMenu.addItem(GdiUtils.escapeMenuLabel(name), () => {
+                            this.main.properties.set('bezelEnabled', true);
+                            this.main.properties.set('bezelFile', name);
+                            this.main.loadBezel();
+                        }, { radio: currentIdx === i });
+                    });
+
+                    bezelMenu.addSeparator();
+                    const safeBezelShort = GdiUtils.escapeMenuLabel(this.#shortPath(bezelFolder));
+                    bezelMenu.addItem(`Set Bezel Folder…${hasBezelFolder ? `  (${safeBezelShort})` : ''}`, () => {
+                        const path = GdiUtils.prompt('Enter folder path containing bezel images:', 'Set Bezel Folder', this.main.properties.values.bezelFolder || 'profile\\skins\\overlay');
+                        if (path) {
+                            const cleaned = GdiUtils.sanitizePath(path);
+                            const resolved = GdiUtils.resolveProfilePath(cleaned);
+                            if (resolved && utils.IsDirectory(resolved)) {
+                                this.main.properties.set('bezelFolder', cleaned, true);
+                                this.main.invalidateBezelCache();
+                                this.main.properties.set('bezelEnabled', false, true);
+                                this.main.properties.set('bezelFile', '', true);
+                                this.main.loadBezel();
+                            }
+                        }
+                    });
+                    bezelMenu.addItem('Reload Bezel List', () => {
+                        this.main.invalidateBezelCache();
+                        this.main.getBezelImages(true);
+                        this.main.loadBezel();
+                    });
                 });
-            }
 
-            appearanceMenu.addSeparator();
-            appearanceMenu.addItem('Show dB scale && L/R labels', () => {
-                this.main.properties.set('showMarkers', !props.showMarkers);
-                this.main.invalidateCaches({ geometry: true, background: true, effect: true });
-            }, { checked: props.showMarkers, disabled: isSpectrum });
+                frameMenu.addSubMenu('Border', (borderMenu) => {
+                    borderMenu.addItem(`Set Marker Border Size…  (${props.markerBorderSize}px)`, () => {
+                        this.main.opacitySliderTarget = 'MarkerBorderSize';
+                    }, { disabled: isSpectrum });
+                });
 
-            appearanceMenu.addItem(`Set marker border size…  (${props.markerBorderSize}px)`, () => {
-                this.main.opacitySliderTarget = 'MarkerBorderSize';
-            }, { disabled: isSpectrum });
-
-            appearanceMenu.addItem(`Set panel padding…  (${props.panelPad}px)`, () => {
-                this.main.opacitySliderTarget = 'PanelPad';
-            });
-        });
-
-        // 8. Over-range segments
-        menu.addSubMenu('Over-range segments', (extraSegMenu) => {
-            const extraLabels = ['None', '+1 dB', '+1 dB  –  +2 dB', '+1 dB  –  +2 dB  –  +3 dB'];
-            const curExtra = GdiUtils.clamp(props.extraSegments || 0, 0, 3);
-            extraLabels.forEach((lbl, i) => {
-                extraSegMenu.addItem(lbl, () => {
-                    this.main.properties.set('extraSegments', i);
-                    this.main.invalidateCaches({ geometry: true, background: true, foreground: true });
-                    this.main.left.reset();
-                    this.main.right.reset();
-                }, { radio: curExtra === i, disabled: isSpectrum });
-            });
-        }, props.flatMode || isSpectrum);
-
-        // 9. Flat Mode
-        menu.addSubMenu('Flat Mode', (flatModeMenu) => {
-            flatModeMenu.addItem('Enable Flat Mode', () => {
-                const turningOn = !props.flatMode;
-                this.main.properties.set('flatMode', turningOn);
-                if (turningOn) {
-                    this.main.properties.extraSegmentsPreFlat = props.extraSegments;
-                    if (props.extraSegments !== 0) {
-                        this.main.properties.set('extraSegments', 0);
-                        this.main.left.reset();
-                        this.main.right.reset();
-                    }
-                } else {
-                    const restore = this.main.properties.extraSegmentsPreFlat || 0;
-                    if (restore !== 0) {
-                        this.main.properties.set('extraSegments', restore);
-                        this.main.left.reset();
-                        this.main.right.reset();
-                    }
-                    this.main.properties.extraSegmentsPreFlat = 0;
-                }
-                this.main.invalidateCaches({ geometry: true, background: true, foreground: true, spectrum: true });
-            }, { checked: props.flatMode });
-            flatModeMenu.addSeparator();
-
-            const gradStyles = [
-                'Solid Fill  (no gradient)',
-                'Gradient Fill  (LED strip)',
-                'Gradient Fill  (cross full)',
-                'Gradient Fill  (cross full variant)',
-                'Gradient Fill  (cross blend)',
-                'Gradient Fill  (full gradient)'
-            ];
-            const curGrad = GdiUtils.clamp(props.flatGradient, 0, MeterConstants.GRADIENT_STYLE_MAX);
-            gradStyles.forEach((lbl, i) => {
-                flatModeMenu.addItem(lbl, () => {
-                    this.main.properties.set('flatGradient', i);
-                    this.main.invalidateCaches({ background: true, foreground: true, spectrum: true });
-                }, { radio: props.flatMode && curGrad === i, disabled: !props.flatMode });
+                frameMenu.addSubMenu('Padding', (padMenu) => {
+                    padMenu.addItem(`Set Panel Padding…  (${props.panelPad}px)`, () => {
+                        this.main.opacitySliderTarget = 'PanelPad';
+                    });
+                    padMenu.addSeparator();
+                    padMenu.addItem(`Left Padding…  (${props.padLeft}px)`,   () => { this.main.opacitySliderTarget = 'PadLeft'; });
+                    padMenu.addItem(`Right Padding…  (${props.padRight}px)`, () => { this.main.opacitySliderTarget = 'PadRight'; });
+                    padMenu.addItem(`Top Padding…  (${props.padTop}px)`,     () => { this.main.opacitySliderTarget = 'PadTop'; });
+                    padMenu.addItem(`Bottom Padding…  (${props.padBottom}px)`,() => { this.main.opacitySliderTarget = 'PadBottom'; });
+                });
             });
         });
 
         menu.addSeparator();
 
-        // 10. Meter mode, range, attack, release
-        menu.addSubMenu('Meter mode', (modeMenu) => {
-            for (const mm of MeterConstants.METER_MODE_OPTIONS) {
-                modeMenu.addItem(mm, () => this.main.properties.set('meterMode', mm), { radio: props.meterMode === mm });
-            }
-        }, isSpectrum);
+        // 4. Maintenance
+        menu.addSubMenu('Maintenance', (maintMenu) => {
+            maintMenu.addItem('Performance Monitor', () => {
+                this.main.properties.set('profiler', !props.profiler);
+                this.main.performance.setEnabled(this.main.properties.values.profiler);
+            }, { checked: props.profiler });
 
-        menu.addSubMenu('Meter range (0 dB ceiling)', (rangeMenu) => {
-            for (const mr of MeterConstants.METER_RANGE_OPTIONS) {
-                rangeMenu.addItem(`${mr} dB to 0 dB`, () => {
-                    this.main.properties.set('meterRange', mr);
-                    this.main.properties.set('extraSegments', 0);
-                    this.main.invalidateCaches({ geometry: true, background: true, foreground: true });
-                    this.main.left.reset();
-                    this.main.right.reset();
-                }, { radio: props.meterRange === mr });
-            }
-        }, isSpectrum);
+            maintMenu.addItem('About / Status…', () => {
+                const mode = props.displayMode === 'Spectrum Analyzer' ? 'Spectrum Analyzer' : `${props.meterMode} Peak Meter`;
+                const audio = HAS_AUDIO_CHUNK ? 'Available (SMP x64)' : 'Unavailable — requires fb.GetAudioChunk.';
+                fb.ShowPopupMessage(
+                    `${MeterConstants.SCRIPT_NAME} v${MeterConstants.VERSION}\n\n` +
+                    `Audio capture: ${audio}\n` +
+                    `Display mode: ${mode}\n` +
+                    `Quality preset: ${props.qualityPreset}\n` +
+                    `Meter range: ${props.meterRange} dB to 0 dB\n` +
+                    `Peak hold: ${(props.peakHoldMs / 1000).toFixed(1)} s\n` +
+                    `Panel size: ${this.main.width} × ${this.main.height} px (DPI: ${SYSTEM_DPI})\n` +
+                    `Theme: ${props.theme}`,
+                    MeterConstants.SCRIPT_NAME
+                );
+            });
 
-        menu.addSubMenu('Attack', (attackMenu) => {
-            for (const spd of MeterConstants.SPEED_OPTIONS) {
-                attackMenu.addItem(spd, () => this.main.properties.set('attack', spd), { radio: props.attack === spd });
-            }
-        });
-
-        menu.addSubMenu('Release', (releaseMenu) => {
-            for (const spd of MeterConstants.SPEED_OPTIONS) {
-                releaseMenu.addItem(spd, () => this.main.properties.set('release', spd), { radio: props.release === spd });
-            }
-        });
-
-        menu.addItem('Performance Monitor', () => {
-            this.main.properties.set('profiler', !props.profiler);
-            this.main.performance.setEnabled(this.main.properties.values.profiler);
-        }, { checked: props.profiler });
-
-        menu.addItem('Peak hold', () => {
-            this.main.properties.set('peakHold', !props.peakHold);
-        }, { checked: props.peakHold });
-
-        menu.addItem(`Peak hold time…  (${(props.peakHoldMs / 1000).toFixed(1)} s)`, () => {
-            const value = GdiUtils.prompt(`Enter peak-hold time in milliseconds (${MeterConstants.PEAK_HOLD_MIN_MS}–${MeterConstants.PEAK_HOLD_MAX_MS}):`, 'Peak Hold Time', String(props.peakHoldMs));
-            if (value !== null && value.trim() !== '') {
-                const n = Number(value);
-                if (Number.isFinite(n)) {
-                    const ms = GdiUtils.clamp(Math.round(n), MeterConstants.PEAK_HOLD_MIN_MS, MeterConstants.PEAK_HOLD_MAX_MS);
-                    this.main.properties.set('peakHoldMs', ms);
-                }
-            }
-        }, { disabled: isSpectrum });
-
-        menu.addSeparator();
-
-        menu.addItem('About / Status…', () => {
-            const mode = props.displayMode === 'Spectrum Analyzer' ? 'Spectrum Analyzer' : `${props.meterMode} Peak Meter`;
-            const audio = HAS_AUDIO_CHUNK ? 'Available (SMP x64)' : 'Unavailable — requires fb.GetAudioChunk.';
-            fb.ShowPopupMessage(
-                `${MeterConstants.SCRIPT_NAME} v${MeterConstants.VERSION}\n\n` +
-                `Audio capture: ${audio}\n` +
-                `Display mode: ${mode}\n` +
-                `Quality preset: ${props.qualityPreset}\n` +
-                `Meter range: ${props.meterRange} dB to 0 dB\n` +
-                `Peak hold: ${(props.peakHoldMs / 1000).toFixed(1)} s\n` +
-                `Panel size: ${this.main.width} × ${this.main.height} px (DPI: ${SYSTEM_DPI})\n` +
-                `Theme: ${props.theme}`,
-                MeterConstants.SCRIPT_NAME
-            );
-        });
-
-        menu.addItem('Reset Visual Settings to Defaults', () => {
-            this.main.properties.resetVisuals();
-            this.main.properties.lastFinalizedTheme = this.main.properties.values.theme;
-            this.main.properties.extraSegmentsPreFlat = 0;
-            this.main.opacitySliderTarget = null;
-            this.main.themes.clearPreview();
-            this.main.themes.draftBaseTheme = null;
-            this.main.loadBezel();
-            this.main.performance.setEnabled(this.main.properties.values.profiler);
-            this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
-            this.main.spectrumAnalyzer.setFftSize(MeterConstants.SPECTRUM_FFT_SIZE);
-            this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
-            this.main.left.reset();
-            this.main.right.reset();
-            this.main.resetStateTrackers();
-        });
-
-        menu.addItem('Factory Reset (All Settings & Themes)...', () => {
-            const confirm = GdiUtils.prompt('Type YES to perform a full factory reset (resets all themes, overlays, and paths):', 'Confirm Factory Reset', '');
-            if (confirm?.toUpperCase() === 'YES') {
-                for (const ct of [...this.main.themes.customThemes]) {
-                    this.main.themes.removeCustom(ct.name);
-                }
-                this.main.properties.resetAll();
+            maintMenu.addSeparator();
+            maintMenu.addItem('Reset Visual Settings to Defaults', () => {
+                this.main.properties.resetVisuals();
                 this.main.properties.lastFinalizedTheme = this.main.properties.values.theme;
                 this.main.properties.extraSegmentsPreFlat = 0;
                 this.main.opacitySliderTarget = null;
                 this.main.themes.clearPreview();
                 this.main.themes.draftBaseTheme = null;
-                this.main.invalidateBezelCache();
                 this.main.loadBezel();
                 this.main.performance.setEnabled(this.main.properties.values.profiler);
                 this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
@@ -3234,7 +3217,31 @@ class MenuManager {
                 this.main.left.reset();
                 this.main.right.reset();
                 this.main.resetStateTrackers();
-            }
+            });
+
+            maintMenu.addItem('Factory Reset (All Settings & Themes)...', () => {
+                const confirm = GdiUtils.prompt('Type YES to perform a full factory reset (resets all themes, overlays, and paths):', 'Confirm Factory Reset', '');
+                if (confirm?.toUpperCase() === 'YES') {
+                    for (const ct of [...this.main.themes.customThemes]) {
+                        this.main.themes.removeCustom(ct.name);
+                    }
+                    this.main.properties.resetAll();
+                    this.main.properties.lastFinalizedTheme = this.main.properties.values.theme;
+                    this.main.properties.extraSegmentsPreFlat = 0;
+                    this.main.opacitySliderTarget = null;
+                    this.main.themes.clearPreview();
+                    this.main.themes.draftBaseTheme = null;
+                    this.main.invalidateBezelCache();
+                    this.main.loadBezel();
+                    this.main.performance.setEnabled(this.main.properties.values.profiler);
+                    this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
+                    this.main.spectrumAnalyzer.setFftSize(MeterConstants.SPECTRUM_FFT_SIZE);
+                    this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
+                    this.main.left.reset();
+                    this.main.right.reset();
+                    this.main.resetStateTrackers();
+                }
+            });
         });
 
         const selected = menu.track(x, y);

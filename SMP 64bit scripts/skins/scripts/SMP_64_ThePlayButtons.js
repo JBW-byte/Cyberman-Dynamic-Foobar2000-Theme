@@ -1,7 +1,7 @@
 'use strict';
 
            // ============== AUTHOR L.E.D. ============== \\
-          // ==-== 	  Audio PlayBack Buttons v3.1    ==-== \\
+          // ==-== 	  Audio PlayBack Buttons v3.2    ==-== \\
          // ========== PlayBack and Custom Sets =========== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('Playback Buttons Pro', { 
     author: 'L.E.D.', 
-    version: '3.1', 
+    version: '3.2', 
     features: { grab_focus: true } 
 });
 
@@ -1472,6 +1472,57 @@ class PlayButtonsController {
         this.buildLayout(window.Width, window.Height);
         window.Repaint();
     }
+	
+	loadPreset(slot) {
+        if (slot < 1 || slot > 3) return;
+        const raw = window.GetProperty(`Buttons: Preset${slot}`, null);
+        if (!raw) return;
+        try {
+            const parsed = JSON.parse(raw);
+            const src = (parsed && parsed.config) ? parsed.config : parsed;
+            if (!src || typeof src !== 'object') return;
+
+            const prevBezelFolder = this.config.bezelFolder;
+            this.saveStyleConfig(this.config.buttonStyle);
+
+            if (Object.prototype.hasOwnProperty.call(src, 'buttonStyle')) {
+                this.scanButtonStyles(true);
+                const validatedStyle = this.validateStyle(src.buttonStyle);
+                SettingsSchema.setField(this.config, 'buttonStyle', validatedStyle);
+            }
+            SettingsSchema.applyGroup(this.config, src, 'style');
+            SettingsSchema.applyGroup(this.config, src, 'bezel');
+
+            if (!this.config.bezelFolder || !utils.IsDirectory(this.resolveProfileFolder(this.config.bezelFolder))) {
+                this.config.bezelFolder = prevBezelFolder || PlayButtonsController.DEFAULTS.bezelFolder;
+            }
+
+            this.#cachedBezelImages = null;
+            this.#cachedBezelFolder = null;
+            this.#saveCoreProperties();
+            this.saveStyleConfig(this.config.buttonStyle);
+            this.saveBezelConfig();
+            this.loadBezel();
+            this.reloadAssets();
+            for (const item of this.#items) item.invalidateScaledCache();
+            this.buildLayout(window.Width, window.Height);
+            this.#showNotification(`Loaded Preset ${slot}`);
+        } catch {}
+    }
+
+    savePreset(slot) {
+        if (slot < 1 || slot > 3) return;
+        const payload = {
+            version: 1,
+            config: {
+                ...SettingsSchema.captureGroup(this.config, 'style'),
+                ...SettingsSchema.captureGroup(this.config, 'bezel'),
+                buttonStyle: this.config.buttonStyle
+            }
+        };
+        window.SetProperty(`Buttons: Preset${slot}`, JSON.stringify(payload));
+        this.#showNotification(`Saved Preset ${slot}`);
+    }
 
     // ========================================================================================
     // CONTEXT MENU (DECLARATIVE MENU BUILDER)
@@ -1493,232 +1544,254 @@ class PlayButtonsController {
             dirty = true;
         };
 
-        // 1. Size modes & aspect ratio
-        m.addItem('Fixed (Size Box)', () => {
-            SettingsSchema.setField(cfg, 'sizeMode', PlayButtonsController.SIZE_MODE.FIXED);
-            commitStyle();
-        }, { radio: cfg.sizeMode === PlayButtonsController.SIZE_MODE.FIXED });
-        m.addItem('Fill Width (Tile Horizontally)', () => {
-            SettingsSchema.setField(cfg, 'sizeMode', PlayButtonsController.SIZE_MODE.FILL_WIDTH);
-            commitStyle();
-        }, { radio: cfg.sizeMode === PlayButtonsController.SIZE_MODE.FILL_WIDTH });
-        m.addItem('Fit Height (Fill Height)', () => {
-            SettingsSchema.setField(cfg, 'sizeMode', PlayButtonsController.SIZE_MODE.FIT_HEIGHT);
-            commitStyle();
-        }, { radio: cfg.sizeMode === PlayButtonsController.SIZE_MODE.FIT_HEIGHT });
-
-        m.addSeparator();
-
-        m.addItem('Maintain Aspect Ratio', () => {
-            if (cfg.stretchFill) {
-                SettingsSchema.setField(cfg, 'stretchFill', false);
+        // 4. View
+        m.addSubMenu('View', (viewM) => {
+            viewM.addItem('Fixed (Size Box)', () => {
+                SettingsSchema.setField(cfg, 'sizeMode', PlayButtonsController.SIZE_MODE.FIXED);
                 commitStyle();
-            }
-        }, { radio: !cfg.stretchFill });
-        m.addItem('Stretch to Fill Panel (Full Area)', () => {
-            if (!cfg.stretchFill) {
-                SettingsSchema.setField(cfg, 'stretchFill', true);
+            }, { radio: cfg.sizeMode === PlayButtonsController.SIZE_MODE.FIXED });
+            viewM.addItem('Fill Width (Tile Horizontally)', () => {
+                SettingsSchema.setField(cfg, 'sizeMode', PlayButtonsController.SIZE_MODE.FILL_WIDTH);
                 commitStyle();
-            }
-        }, { radio: cfg.stretchFill });
+            }, { radio: cfg.sizeMode === PlayButtonsController.SIZE_MODE.FILL_WIDTH });
+            viewM.addItem('Fit Height (Fill Height)', () => {
+                SettingsSchema.setField(cfg, 'sizeMode', PlayButtonsController.SIZE_MODE.FIT_HEIGHT);
+                commitStyle();
+            }, { radio: cfg.sizeMode === PlayButtonsController.SIZE_MODE.FIT_HEIGHT });
+
+            viewM.addSeparator();
+
+            viewM.addItem('Maintain Aspect Ratio', () => {
+                if (cfg.stretchFill) {
+                    SettingsSchema.setField(cfg, 'stretchFill', false);
+                    commitStyle();
+                }
+            }, { radio: !cfg.stretchFill });
+            viewM.addItem('Stretch to Fill Panel (Full Area)', () => {
+                if (!cfg.stretchFill) {
+                    SettingsSchema.setField(cfg, 'stretchFill', true);
+                    commitStyle();
+                }
+            }, { radio: cfg.stretchFill });
+
+            viewM.addSeparator();
+
+            viewM.addSubMenu('Horizontal Alignment', (h) => {
+                ['Left', 'Centre', 'Right'].forEach((lbl, i) => {
+                    h.addItem(lbl, () => {
+                        SettingsSchema.setField(cfg, 'alignH', i);
+                        commitStyle();
+                    }, { radio: cfg.alignH === i });
+                });
+            }, cfg.sizeMode === PlayButtonsController.SIZE_MODE.FILL_WIDTH);
+
+            viewM.addSubMenu('Vertical Alignment', (v) => {
+                ['Top', 'Middle', 'Bottom'].forEach((lbl, i) => {
+                    v.addItem(lbl, () => {
+                        SettingsSchema.setField(cfg, 'alignV', i);
+                        commitStyle();
+                    }, { radio: cfg.alignV === i });
+                });
+            }, cfg.sizeMode === PlayButtonsController.SIZE_MODE.FIT_HEIGHT);
+        });
 
         m.addSeparator();
 
-        // 2. Alignments
-        m.addSubMenu('Horizontal Alignment', (h) => {
-            ['Left', 'Centre', 'Right'].forEach((lbl, i) => {
-                h.addItem(lbl, () => {
-                    SettingsSchema.setField(cfg, 'alignH', i);
-                    commitStyle();
-                }, { radio: cfg.alignH === i });
-            });
-        }, cfg.sizeMode === PlayButtonsController.SIZE_MODE.FILL_WIDTH);
-
-        m.addSubMenu('Vertical Alignment', (v) => {
-            ['Top', 'Middle', 'Bottom'].forEach((lbl, i) => {
-                v.addItem(lbl, () => {
-                    SettingsSchema.setField(cfg, 'alignV', i);
-                    commitStyle();
-                }, { radio: cfg.alignV === i });
-            });
-        }, cfg.sizeMode === PlayButtonsController.SIZE_MODE.FIT_HEIGHT);
-
-        m.addSeparator();
-
-        // 3. Button Style (live rescan so newly added packs appear immediately)
+        // 6. Appearance
         const stylesList = this.scanButtonStyles(true);
         const hasRootIcons = this.findIconExt(this.buttonsBaseDir, 'play') !== null;
 
-        m.addSubMenu('Button Style', (sty) => {
-            stylesList.forEach((styleName) => {
-                const rawLabel = styleName === '' ? (hasRootIcons ? 'Default (Root Folder)' : 'Default') : styleName;
-                const label = GdiUtils.escapeMenuLabel(rawLabel);
-                sty.addItem(label, () => {
-                    if (this.#switchStylePack(styleName)) window.Repaint();
-                }, { radio: styleName === cfg.buttonStyle });
+        m.addSubMenu('Appearance', (appearM) => {
+            appearM.addSubMenu('Button Style', (sty) => {
+                stylesList.forEach((styleName) => {
+                    const rawLabel = styleName === '' ? (hasRootIcons ? 'Default (Root Folder)' : 'Default') : styleName;
+                    const label = GdiUtils.escapeMenuLabel(rawLabel);
+                    sty.addItem(label, () => {
+                        if (this.#switchStylePack(styleName)) window.Repaint();
+                    }, { radio: styleName === cfg.buttonStyle });
+                });
+                if (stylesList.length <= 1) {
+                    sty.addSeparator();
+                    sty.addItem('No subfolder icon packs found', null, { disabled: true });
+                }
             });
-            if (stylesList.length <= 1) {
-                sty.addSeparator();
-                sty.addItem('No subfolder icon packs found', null, { disabled: true });
-            }
-        });
 
-        // 4. Button Size
-        m.addSubMenu('Button Size', (s) => {
-            const presets = [
-                [PlayButtonsController.SIZE_PRESETS.SMALL,  `Small (${PlayButtonsController.SIZE_PRESETS.SMALL}px)`],
-                [PlayButtonsController.SIZE_PRESETS.MEDIUM, `Medium (${PlayButtonsController.SIZE_PRESETS.MEDIUM}px)`],
-                [PlayButtonsController.SIZE_PRESETS.LARGE,  `Large (${PlayButtonsController.SIZE_PRESETS.LARGE}px)`],
-                [PlayButtonsController.SIZE_PRESETS.XL,     `Extra Large (${PlayButtonsController.SIZE_PRESETS.XL}px)`]
-            ];
-            const presetVals = presets.map(p => p[0]);
-            for (const [val, lbl] of presets) {
-                s.addItem(lbl, () => {
-                    SettingsSchema.setField(cfg, 'btnSize', val);
-                    commitStyle();
-                }, { radio: cfg.btnSize === val });
-            }
-            s.addSeparator();
-            s.addItem(`Custom (${cfg.btnSize}px)...`, () => {
-                const val = GdiUtils.prompt('Enter button size (16-512 pixels):', 'Custom Size', cfg.btnSize);
-                if (val !== null && val.trim() !== '') {
-                    const parsed = parseInt(val, 10);
-                    if (!Number.isNaN(parsed)) {
-                        const newSize = GdiUtils.clamp(parsed, 16, 512);
-                        if (newSize !== cfg.btnSize) {
-                            SettingsSchema.setField(cfg, 'btnSize', newSize);
-                            commitStyle();
+            appearM.addSubMenu('Button Size', (s) => {
+                const presets = [
+                    [PlayButtonsController.SIZE_PRESETS.SMALL,  `Small (${PlayButtonsController.SIZE_PRESETS.SMALL}px)`],
+                    [PlayButtonsController.SIZE_PRESETS.MEDIUM, `Medium (${PlayButtonsController.SIZE_PRESETS.MEDIUM}px)`],
+                    [PlayButtonsController.SIZE_PRESETS.LARGE,  `Large (${PlayButtonsController.SIZE_PRESETS.LARGE}px)`],
+                    [PlayButtonsController.SIZE_PRESETS.XL,     `Extra Large (${PlayButtonsController.SIZE_PRESETS.XL}px)`]
+                ];
+                const presetVals = presets.map(p => p[0]);
+                for (const [val, lbl] of presets) {
+                    s.addItem(lbl, () => {
+                        SettingsSchema.setField(cfg, 'btnSize', val);
+                        commitStyle();
+                    }, { radio: cfg.btnSize === val });
+                }
+                s.addSeparator();
+                s.addItem(`Custom (${cfg.btnSize}px)...`, () => {
+                    const val = GdiUtils.prompt('Enter button size (16-512 pixels):', 'Custom Size', cfg.btnSize);
+                    if (val !== null && val.trim() !== '') {
+                        const parsed = parseInt(val, 10);
+                        if (!Number.isNaN(parsed)) {
+                            const newSize = GdiUtils.clamp(parsed, 16, 512);
+                            if (newSize !== cfg.btnSize) {
+                                SettingsSchema.setField(cfg, 'btnSize', newSize);
+                                commitStyle();
+                            }
                         }
                     }
-                }
-            }, { radio: !presetVals.includes(cfg.btnSize) });
-        });
-
-        // 5. Padding
-        m.addSubMenu('Padding', (p) => {
-            p.addItem(`Padding Gap: ${cfg.paddingGap}px...`,       () => this.setSliderTarget('PaddingGap'));
-            p.addItem(`Padding Border: ${cfg.paddingBorder}px...`, () => this.setSliderTarget('PaddingBorder'));
-        });
-
-        // 6. Colors & Tint
-        m.addSubMenu('Colors & Tint', (col) => {
-            const pickColor = (key) => {
-                const picked = utils.ColourPicker(window.ID, cfg[key]);
-                if (picked !== -1) {
-                    const next = (picked | 0xFF000000) >>> 0;
-                    if (next !== cfg[key]) {
-                        SettingsSchema.setField(cfg, key, next);
-                        commitStyle(key !== 'bgColor');
-                    }
-                }
-            };
-            col.addItem('Enable Custom Tint', () => {
-                SettingsSchema.setField(cfg, 'useTint', !cfg.useTint);
-                commitStyle(true);
-            }, { checked: cfg.useTint });
-            col.addSeparator();
-            col.addItem('Set Normal Color...', () => pickColor('colorNormal'), { disabled: !cfg.useTint });
-            col.addItem('Set Hover Color...',  () => pickColor('colorHover'),  { disabled: !cfg.useTint });
-            col.addItem('Set Click Color...',  () => pickColor('colorDown'),   { disabled: !cfg.useTint });
-            col.addSeparator();
-            col.addItem('Enable Background Colour', () => {
-                SettingsSchema.setField(cfg, 'useBgColor', !cfg.useBgColor);
-                commitStyle();
-            }, { checked: cfg.useBgColor });
-            col.addItem('Set Background Color...', () => pickColor('bgColor'), { disabled: !cfg.useBgColor });
-        });
-
-        // 7. Bezel / Overlay
-        m.addSubMenu('Bezel / Overlay', (bez) => {
-            const bezelNamesList = this.listBezelNames();
-            const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
-            const selIdx = (cfg.bezelEnabled && curClean)
-                ? bezelNamesList.findIndex(n => n.toLowerCase() === curClean)
-                : -1;
-
-            bez.addItem('Enable Bezel Frame', () => {
-                cfg.bezelEnabled = !cfg.bezelEnabled;
-                if (cfg.bezelEnabled && !cfg.bezelFile && bezelNamesList.length > 0) {
-                    cfg.bezelFile = bezelNamesList[0];
-                }
-                this.loadBezel();
-                this.saveBezelConfig();
-                dirty = true;
-            }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
-            bez.addSeparator();
-
-            bez.addItem('None (No Bezel)', () => {
-                cfg.bezelEnabled = false;
-                cfg.bezelFile = '';
-                this.loadBezel();
-                this.saveBezelConfig();
-                dirty = true;
-            }, { radio: selIdx === -1 });
-
-            bezelNamesList.forEach((name, bi) => {
-                bez.addItem(GdiUtils.escapeMenuLabel(name), () => {
-                    cfg.bezelEnabled = true;
-                    cfg.bezelFile = name;
-                    this.loadBezel();
-                    this.saveBezelConfig();
-                    dirty = true;
-                }, { radio: selIdx === bi });
+                }, { radio: !presetVals.includes(cfg.btnSize) });
             });
 
-            bez.addSeparator();
-            bez.addItem('Set Bezel Folder...', () => {
-                const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
-                if (f) {
-                    const cleaned = GdiUtils.sanitizePath(f);
-                    const resolved = this.resolveProfileFolder(cleaned);
-                    if (resolved && utils.IsDirectory(resolved)) {
-                        cfg.bezelFolder = cleaned;
-                        this.#cachedBezelImages = null;
-                        this.#cachedBezelFolder = null;
+            appearM.addSeparator();
+
+            appearM.addSubMenu('Colours & Tint', (col) => {
+                const pickColor = (key) => {
+                    const picked = utils.ColourPicker(window.ID, cfg[key]);
+                    if (picked !== -1) {
+                        const next = (picked | 0xFF000000) >>> 0;
+                        if (next !== cfg[key]) {
+                            SettingsSchema.setField(cfg, key, next);
+                            commitStyle(key !== 'bgColor');
+                        }
+                    }
+                };
+                col.addItem('Enable Custom Tint', () => {
+                    SettingsSchema.setField(cfg, 'useTint', !cfg.useTint);
+                    commitStyle(true);
+                }, { checked: cfg.useTint });
+                col.addSeparator();
+                col.addItem('Set Normal Color...', () => pickColor('colorNormal'), { disabled: !cfg.useTint });
+                col.addItem('Set Hover Color...',  () => pickColor('colorHover'),  { disabled: !cfg.useTint });
+                col.addItem('Set Click Color...',  () => pickColor('colorDown'),   { disabled: !cfg.useTint });
+                col.addSeparator();
+                col.addItem('Enable Background Colour', () => {
+                    SettingsSchema.setField(cfg, 'useBgColor', !cfg.useBgColor);
+                    commitStyle();
+                }, { checked: cfg.useBgColor });
+                col.addItem('Set Background Color...', () => pickColor('bgColor'), { disabled: !cfg.useBgColor });
+            });
+
+            appearM.addSubMenu('Frame / Padding', (frameM) => {
+                frameM.addSubMenu('Bezel / Overlay', (bez) => {
+                    const bezelNamesList = this.listBezelNames();
+                    const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
+                    const selIdx = (cfg.bezelEnabled && curClean)
+                        ? bezelNamesList.findIndex(n => n.toLowerCase() === curClean)
+                        : -1;
+
+                    bez.addItem('Enable Bezel Frame', () => {
+                        cfg.bezelEnabled = !cfg.bezelEnabled;
+                        if (cfg.bezelEnabled && !cfg.bezelFile && bezelNamesList.length > 0) {
+                            cfg.bezelFile = bezelNamesList[0];
+                        }
                         this.loadBezel();
                         this.saveBezelConfig();
                         dirty = true;
-                    }
-                }
-            });
-            bez.addItem('Reload Bezel List', () => {
-                this.#cachedBezelImages = null;
-                this.#cachedBezelFolder = null;
-                this.loadBezel();
-                dirty = true;
-            });
+                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
+                    bez.addSeparator();
 
-            bez.addSeparator();
-            bez.addItem(`Left padding... (${cfg.padLeft}px)`,     () => this.setSliderTarget('PadLeft'));
-            bez.addItem(`Right padding... (${cfg.padRight}px)`,   () => this.setSliderTarget('PadRight'));
-            bez.addItem(`Top padding... (${cfg.padTop}px)`,       () => this.setSliderTarget('PadTop'));
-            bez.addItem(`Bottom padding... (${cfg.padBottom}px)`, () => this.setSliderTarget('PadBottom'));
+                    bez.addItem('None (No Bezel)', () => {
+                        cfg.bezelEnabled = false;
+                        cfg.bezelFile = '';
+                        this.loadBezel();
+                        this.saveBezelConfig();
+                        dirty = true;
+                    }, { radio: selIdx === -1 });
+
+                    bezelNamesList.forEach((name, bi) => {
+                        bez.addItem(GdiUtils.escapeMenuLabel(name), () => {
+                            cfg.bezelEnabled = true;
+                            cfg.bezelFile = name;
+                            this.loadBezel();
+                            this.saveBezelConfig();
+                            dirty = true;
+                        }, { radio: selIdx === bi });
+                    });
+
+                    bez.addSeparator();
+                    bez.addItem('Set Bezel Folder...', () => {
+                        const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
+                        if (f) {
+                            const cleaned = GdiUtils.sanitizePath(f);
+                            const resolved = this.resolveProfileFolder(cleaned);
+                            if (resolved && utils.IsDirectory(resolved)) {
+                                cfg.bezelFolder = cleaned;
+                                this.#cachedBezelImages = null;
+                                this.#cachedBezelFolder = null;
+                                this.loadBezel();
+                                this.saveBezelConfig();
+                                dirty = true;
+                            }
+                        }
+                    });
+                    bez.addItem('Reload Bezel List', () => {
+                        this.#cachedBezelImages = null;
+                        this.#cachedBezelFolder = null;
+                        this.loadBezel();
+                        dirty = true;
+                    });
+                });
+
+                frameM.addSubMenu('Padding', (padM) => {
+                    padM.addItem(`Padding Gap: ${cfg.paddingGap}px...`,       () => this.setSliderTarget('PaddingGap'));
+                    padM.addItem(`Padding Border: ${cfg.paddingBorder}px...`, () => this.setSliderTarget('PaddingBorder'));
+                    padM.addSeparator();
+                    padM.addItem(`Left padding... (${cfg.padLeft}px)`,     () => this.setSliderTarget('PadLeft'));
+                    padM.addItem(`Right padding... (${cfg.padRight}px)`,   () => this.setSliderTarget('PadRight'));
+                    padM.addItem(`Top padding... (${cfg.padTop}px)`,       () => this.setSliderTarget('PadTop'));
+                    padM.addItem(`Bottom padding... (${cfg.padBottom}px)`, () => this.setSliderTarget('PadBottom'));
+                });
+            });
+        });
+
+        // 7. Presets
+        m.addSubMenu('Presets', (presetM) => {
+            presetM.addSubMenu('Load', (loadM) => {
+                [1, 2, 3].forEach((i) => {
+                    const hasPreset = Boolean(window.GetProperty(`Buttons: Preset${i}`, null));
+                    loadM.addItem(`Preset ${i}${hasPreset ? '' : ' (Empty)'}`, () => this.loadPreset(i), { disabled: !hasPreset });
+                });
+            });
+            presetM.addSubMenu('Save', (saveM) => {
+                [1, 2, 3].forEach((i) => {
+                    saveM.addItem(`Preset ${i}`, () => this.savePreset(i));
+                });
+            });
         });
 
         m.addSeparator();
-        m.addItem('Reset Current Style to Defaults', () => {
-            SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style');
-            this.#saveCoreProperties();
-            commitStyle(true);
-        });
-        m.addItem('Factory Reset (All Styles & Overlays)...', () => {
-            const confirm = GdiUtils.prompt('Type YES to perform a factory reset (resets all styles, button sets, and overlays):', 'Confirm Factory Reset', '');
-            if (confirm?.toUpperCase() === 'YES') {
-                const allStyles = this.scanButtonStyles(true);
-                for (const st of allStyles) window.SetProperty(this.#styleConfigKey(st), null);
-                window.SetProperty(this.#styleConfigKey(''), null);
 
-                SettingsSchema.setField(cfg, 'buttonStyle', PlayButtonsController.DEFAULTS.buttonStyle);
+        // 9. Maintenance
+        m.addSubMenu('Maintenance', (maintM) => {
+            maintM.addItem('Reset Current Style to Defaults', () => {
                 SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style');
-                SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'bezel');
                 this.#saveCoreProperties();
-                this.#cachedBezelImages = null;
-                this.#cachedBezelFolder = null;
-                this.#cachedStyles = null;
-                this.saveBezelConfig();
-                this.loadBezel();
                 commitStyle(true);
-            }
+            });
+            maintM.addItem('Factory Reset (All Styles & Overlays)...', () => {
+                const confirm = GdiUtils.prompt('Type YES to perform a factory reset (resets all styles, button sets, presets, and overlays):', 'Confirm Factory Reset', '');
+                if (confirm?.toUpperCase() === 'YES') {
+                    const allStyles = this.scanButtonStyles(true);
+                    for (const st of allStyles) window.SetProperty(this.#styleConfigKey(st), null);
+                    window.SetProperty(this.#styleConfigKey(''), null);
+                    for (let p = 1; p <= 3; p++) window.SetProperty(`Buttons: Preset${p}`, null);
+
+                    SettingsSchema.setField(cfg, 'buttonStyle', PlayButtonsController.DEFAULTS.buttonStyle);
+                    SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style');
+                    SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'bezel');
+                    this.#saveCoreProperties();
+                    this.#cachedBezelImages = null;
+                    this.#cachedBezelFolder = null;
+                    this.#cachedStyles = null;
+                    this.saveBezelConfig();
+                    this.loadBezel();
+                    commitStyle(true);
+                }
+            });
         });
 
         m.track(x, y);

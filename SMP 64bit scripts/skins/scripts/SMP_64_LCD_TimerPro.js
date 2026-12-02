@@ -1,6 +1,6 @@
 'use strict';
 		   // ======== AUTHOR L.E.D. AI ASSISTED ======== \\
-		  // ======== SMP 64bit LCD TimerPro v2.9 ========= \\
+		  // ======== SMP 64bit LCD TimerPro v3.0 ========= \\
 	     // ====== LCD Timer Various Custom Effects  ====== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit LCD TimerPro', { 
     author: 'L.E.D.', 
-    version: '2.9', 
+    version: '3.0', 
     features: { grab_focus: true } 
 });
 
@@ -1989,8 +1989,8 @@ class LcdTimerController {
         const m = new MenuBuilder();
         const bezelNames = this.listBezelNames();
 
-        // 1. Themes
-        m.addSubMenu('Themes', (themeM) => {
+        // 1. Colours (Themes) (Top-Level Quick Access)
+        m.addSubMenu('Colours (Themes)', (themeM) => {
             themeM.addItem('Sync Theme', () => {
                 cfg.syncTheme = !cfg.syncTheme;
                 this.saveAll();
@@ -2057,81 +2057,60 @@ class LcdTimerController {
                     this.#backplate.invalidate();
                 }
             });
+
+            themeM.addSeparator();
+            themeM.addItem('Match Tech/Codec to Theme Color', () => {
+                cfg.useThemeColorForTech = !cfg.useThemeColorForTech;
+                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                this.#mode1Cache.invalidate();
+            }, { checked: cfg.useThemeColorForTech });
         });
 
-        // 2. Appearance
-        m.addSubMenu('Appearance', (appM) => {
-            appM.addSubMenu('Bezel / Overlay', (bzM) => {
-                bzM.addItem('Enable Bezel Frame', () => {
-                    cfg.bezelEnabled = !cfg.bezelEnabled;
-                    if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
-                        cfg.bezelFile = bezelNames[0];
-                    }
-                    this.loadBezel();
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                    this.#backplate.invalidateOverlay();
-                    this.saveAll();
-                }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
+        // 2. View
+        m.addSubMenu('View', (viewM) => {
+            const setMode = (mode) => {
+                if (cfg.displayMode === mode) return;
+                cfg.displayMode = mode;
+                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                this.startTimers();
+                if (cfg.displayMode === 0) this.refreshClock(true, false);
+            };
+            viewM.addItem('Mode 0: Digital Timer', () => setMode(0), { radio: cfg.displayMode === 0 });
+            viewM.addItem('Mode 1: Track && Tech Details', () => setMode(1), { radio: cfg.displayMode === 1 });
 
-                bzM.addSeparator();
-                const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
-                const curBzIdx = (cfg.bezelEnabled && curClean)
-                    ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
-                    : -1;
+            viewM.addSeparator();
+            viewM.addItem('Mode 0: Show Codec Label', () => {
+                cfg.showM0Codec = !cfg.showM0Codec;
+                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                this.startTimers();
+            }, { checked: cfg.showM0Codec, disabled: cfg.displayMode !== 0 });
+            viewM.addItem('Mode 0: Show Tech Details', () => {
+                cfg.showM0Tech = !cfg.showM0Tech;
+                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+            }, { checked: cfg.showM0Tech, disabled: cfg.displayMode !== 0 });
 
-                bzM.addItem('None (No Bezel)', () => {
-                    cfg.bezelEnabled = false;
-                    cfg.bezelFile = '';
-                    this.loadBezel();
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                    this.#backplate.invalidateOverlay();
-                }, { radio: curBzIdx === -1 });
+            viewM.addSeparator();
+            viewM.addItem('Mode 1: Show Title', () => {
+                cfg.showM1Title = !cfg.showM1Title;
+                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+            }, { checked: cfg.showM1Title, disabled: cfg.displayMode !== 1 });
+            viewM.addItem('Mode 1: Show Artist && Album', () => {
+                cfg.showM1Album = !cfg.showM1Album;
+                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+            }, { checked: cfg.showM1Album, disabled: cfg.displayMode !== 1 });
+            viewM.addItem('Mode 1: Show Codec Name', () => {
+                cfg.showM1Codec = !cfg.showM1Codec;
+                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                this.#mode1Cache.invalidate();
+            }, { checked: cfg.showM1Codec, disabled: cfg.displayMode !== 1 });
+            viewM.addItem('Mode 1: Show Tech Details', () => {
+                cfg.showM1Tech = !cfg.showM1Tech;
+                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                this.#mode1Cache.invalidate();
+            }, { checked: cfg.showM1Tech, disabled: cfg.displayMode !== 1 });
 
-                if (bezelNames.length > 0) {
-                    bzM.addSeparator();
-                    bezelNames.forEach((name, bi) => {
-                        bzM.addItem(GdiUtils.escapeMenuLabel(name), () => {
-                            cfg.bezelEnabled = true;
-                            cfg.bezelFile = name;
-                            this.loadBezel();
-                            this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                            this.#backplate.invalidateOverlay();
-                        }, { radio: curBzIdx === bi });
-                    });
-                }
-
-                bzM.addSeparator();
-                bzM.addItem('Set Bezel Folder...', () => {
-                    const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
-                    if (f) {
-                        const cleaned = GdiUtils.sanitizePath(f);
-                        const resolved = this.resolveProfileFolder(cleaned);
-                        if (resolved && utils.IsDirectory(resolved)) {
-                            cfg.bezelFolder = cleaned;
-                            this.#cachedBezelImages = null;
-                            this.#cachedBezelFolder = null;
-                            this.loadBezel();
-                            this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                            this.#backplate.invalidateOverlay();
-                        }
-                    }
-                });
-                bzM.addItem('Reload Bezel List', () => {
-                    this.#cachedBezelImages = null;
-                    this.#cachedBezelFolder = null;
-                    this.loadBezel();
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                    this.#backplate.invalidateOverlay();
-                });
-
-                bzM.addSeparator();
-                bzM.addItem(`Left padding... (${cfg.padLeft}px)`,     () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadLeft'; });
-                bzM.addItem(`Right padding... (${cfg.padRight}px)`,   () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadRight'; });
-                bzM.addItem(`Top padding... (${cfg.padTop}px)`,       () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadTop'; });
-                bzM.addItem(`Bottom padding... (${cfg.padBottom}px)`, () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadBottom'; });
-            });
-
-            appM.addSubMenu('Play Icon (Mode 1)', (iconM) => {
+            viewM.addSeparator();
+            viewM.addSubMenu('Play Icon (Mode 1)', (iconM) => {
                 iconM.addItem('Blink When Playing', () => {
                     cfg.playIconBlink = !cfg.playIconBlink;
                     this.startTimers();
@@ -2146,249 +2125,290 @@ class LcdTimerController {
                 });
             });
 
-            appM.addSubMenu('Border', (borderM) => {
-                borderM.addItem(`Set Border Size... (Current: ${cfg.borderMode}px)`, () => {
-                    this.#positionAdjustMode = null;
-                    this.#opacityTarget = 'BorderSize';
+            viewM.addSubMenu('Layout Positions', (layoutM) => {
+                layoutM.addItem('Adjust Clock Position...',         () => { this.#opacityTarget = null; this.#positionAdjustMode = 'Clock'; });
+                layoutM.addItem('Adjust Codec Position...',         () => { this.#opacityTarget = null; this.#positionAdjustMode = 'Codec'; });
+                layoutM.addItem('Adjust Details Position...',       () => { this.#opacityTarget = null; this.#positionAdjustMode = 'Details'; });
+                layoutM.addSeparator();
+                layoutM.addItem('Adjust Mode 1 Title Position...',  () => { this.#opacityTarget = null; this.#positionAdjustMode = 'M1Title'; });
+                layoutM.addItem('Adjust Mode 1 Codec Position...',  () => { this.#opacityTarget = null; this.#positionAdjustMode = 'M1Codec'; });
+                layoutM.addSeparator();
+                layoutM.addItem('Reset All Positions', () => {
+                    cfg.vOffset = 0; cfg.codecOffX = -10; cfg.codecOffY = -20;
+                    cfg.detailOffX = -10; cfg.detailOffY = -5;
+                    cfg.m1TitleOffX = -10; cfg.m1TitleOffY = -20;
+                    cfg.m1CodecOffX = -10; cfg.m1CodecOffY = -5;
+                    this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                    this.#mode1Cache.invalidate();
                 });
-                borderM.addSeparator();
-                borderM.addItem('Use Custom Border Color', () => {
-                    cfg.useCustomBorder = !cfg.useCustomBorder;
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                    this.#backplate.invalidate();
-                }, { checked: cfg.useCustomBorder });
-                borderM.addItem('Setup Custom Border Color...', () => {
-                    const prev = cfg.custBorder >>> 0;
-                    const c = utils.ColourPicker(window.ID, prev);
-                    const next = (c | 0xFF000000) >>> 0;
-                    if (c !== -1 && next !== prev) {
-                        cfg.custBorder = next;
-                        cfg.useCustomBorder = true;
-                        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                        this.#backplate.invalidate();
-                    }
-                });
-            });
-
-            appM.addSeparator();
-            appM.addItem('Ghost Segments', () => {
-                cfg.showGhost = !cfg.showGhost;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-            }, { checked: cfg.showGhost });
-
-            appM.addItem('LCD Reflection', () => {
-                cfg.useReflection = !cfg.useReflection;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                this.#backplate.invalidateOverlay();
-            }, { checked: cfg.useReflection });
-
-            appM.addItem('Segment Shadow', () => {
-                cfg.showShadow = !cfg.showShadow;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
-                this.#digitSprites.invalidate();
-            }, { checked: cfg.showShadow });
-
-            appM.addItem('CRT Glow', () => {
-                cfg.showGlow = !cfg.showGlow;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
-                this.#digitSprites.invalidate();
-            }, { checked: cfg.showGlow });
-
-            appM.addItem('CRT Scanlines', () => {
-                cfg.showScanlines = !cfg.showScanlines;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                this.#backplate.invalidateOverlay();
-            }, { checked: cfg.showScanlines });
-
-            appM.addItem('Phosphor Mask', () => {
-                cfg.showPhosphor = !cfg.showPhosphor;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                this.#backplate.invalidateOverlay();
-            }, { checked: cfg.showPhosphor });
-
-            appM.addSeparator();
-            appM.addItem('Match Tech/Codec to Theme Color', () => {
-                cfg.useThemeColorForTech = !cfg.useThemeColorForTech;
-                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
-                this.#mode1Cache.invalidate();
-            }, { checked: cfg.useThemeColorForTech });
-
-            appM.addSeparator();
-            appM.addSubMenu('Opacity', (opacityM) => {
-                ['Clock', 'Ghost', 'Tech', 'Border', 'Background', 'Reflection', 'Shadow', 'Glow', 'Scanlines', 'Phosphor']
-                    .forEach((n) => opacityM.addItem(n, () => { this.#opacityTarget = n; }));
-            });
-
-            appM.addSeparator();
-            appM.addItem('Disable All Overlays', () => {
-                cfg.overlayAllOff = !cfg.overlayAllOff;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                this.#backplate.invalidateOverlay();
-            }, { checked: cfg.overlayAllOff });
-        });
-
-        // 3. Layout
-        m.addSubMenu('Layout', (layoutM) => {
-            layoutM.addItem('Adjust Clock Position...',         () => { this.#opacityTarget = null; this.#positionAdjustMode = 'Clock'; });
-            layoutM.addItem('Adjust Codec Position...',         () => { this.#opacityTarget = null; this.#positionAdjustMode = 'Codec'; });
-            layoutM.addItem('Adjust Details Position...',       () => { this.#opacityTarget = null; this.#positionAdjustMode = 'Details'; });
-            layoutM.addSeparator();
-            layoutM.addItem('Adjust Mode 1 Title Position...',  () => { this.#opacityTarget = null; this.#positionAdjustMode = 'M1Title'; });
-            layoutM.addItem('Adjust Mode 1 Codec Position...',  () => { this.#opacityTarget = null; this.#positionAdjustMode = 'M1Codec'; });
-            layoutM.addSeparator();
-            layoutM.addItem('Reset All Positions', () => {
-                cfg.vOffset = 0; cfg.codecOffX = -10; cfg.codecOffY = -20;
-                cfg.detailOffX = -10; cfg.detailOffY = -5;
-                cfg.m1TitleOffX = -10; cfg.m1TitleOffY = -20;
-                cfg.m1CodecOffX = -10; cfg.m1CodecOffY = -5;
-                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
-                this.#mode1Cache.invalidate();
             });
         });
 
-        // 4. Fonts & Visibility
-        m.addSubMenu('Fonts & Visibility', (fontM) => {
-            fontM.addItem('Auto Font Size', () => {
-                cfg.autoFontSize = !cfg.autoFontSize;
-                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-            }, { checked: cfg.autoFontSize });
-            fontM.addSeparator();
+        m.addSeparator();
 
-            fontM.addSubMenu('Mode 0 (Timer)', (m0FontM) => {
-                m0FontM.addItem('Show Codec Label', () => {
-                    cfg.showM0Codec = !cfg.showM0Codec;
+        // 3. Appearance
+        m.addSubMenu('Appearance', (appM) => {
+            appM.addSubMenu('Fonts', (fontM) => {
+                fontM.addItem('Auto Font Size', () => {
+                    cfg.autoFontSize = !cfg.autoFontSize;
                     this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                    this.startTimers();
-                }, { checked: cfg.showM0Codec });
-                m0FontM.addItem('Show Tech Details', () => {
-                    cfg.showM0Tech = !cfg.showM0Tech;
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                }, { checked: cfg.showM0Tech });
-                m0FontM.addSeparator();
+                }, { checked: cfg.autoFontSize });
+                fontM.addSeparator();
 
-                m0FontM.addItem('Digital (Internal 7-Segment LCD)', () => {
-                    cfg.clockFontName = 'Digital';
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
-                    this.#digitSprites.invalidate();
-                }, { radio: cfg.clockFontName === 'Digital' });
-                m0FontM.addItem(`External Font\u2026 (${GdiUtils.escapeMenuLabel(cfg.clockFontName !== 'Digital' ? cfg.clockFontName : 'Digital-7 Mono')})`, () => {
-                    const cur = cfg.clockFontName === 'Digital' ? 'Digital-7 Mono' : cfg.clockFontName;
-                    const f = GdiUtils.prompt('Clock Font Name (Installed Font):', 'Font Selection', cur);
-                    if (f?.trim()) {
-                        cfg.clockFontName = f.trim();
+                fontM.addSubMenu('Mode 0 (Timer)', (m0FontM) => {
+                    m0FontM.addItem('Digital (Internal 7-Segment LCD)', () => {
+                        cfg.clockFontName = 'Digital';
                         this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
                         this.#digitSprites.invalidate();
-                    }
-                }, { radio: cfg.clockFontName !== 'Digital' });
-                m0FontM.addSeparator();
-
-                m0FontM.addItem('Italic (5\u00B0 Slanted)', () => {
-                    cfg.italicSlant = !cfg.italicSlant;
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
-                    this.#digitSprites.invalidate();
-                }, { checked: cfg.italicSlant });
-                m0FontM.addSeparator();
-
-                m0FontM.addItem('Codec Font...', () => {
-                    const f = GdiUtils.prompt('Codec Font Name:', 'Font Selection', cfg.codecFontName);
-                    if (f?.trim()) { cfg.codecFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
-                });
-                m0FontM.addItem('Tech Font...', () => {
-                    const f = GdiUtils.prompt('Tech Details Font Name:', 'Font Selection', cfg.techFontName);
-                    if (f?.trim()) { cfg.techFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
-                });
-                m0FontM.addSeparator();
-
-                m0FontM.addItem(`Clock Font Size (${cfg.clockFontSize}pt)...`, () => {
-                    const s = GdiUtils.prompt('Clock Font Size (pt):', 'Font Size', cfg.clockFontSize);
-                    if (s !== null && s.trim() !== '') {
-                        const n = parseInt(s, 10);
-                        if (!Number.isNaN(n)) {
-                            cfg.clockFontSize = GdiUtils.clamp(n, 8, 120);
+                    }, { radio: cfg.clockFontName === 'Digital' });
+                    m0FontM.addItem(`Custom: ${GdiUtils.escapeMenuLabel(cfg.clockFontName !== 'Digital' ? cfg.clockFontName : 'Digital-7 Mono')}...`, () => {
+                        const cur = cfg.clockFontName === 'Digital' ? 'Digital-7 Mono' : cfg.clockFontName;
+                        const f = GdiUtils.prompt('Clock Font Name (Installed Font):', 'Font Selection', cur);
+                        if (f?.trim()) {
+                            cfg.clockFontName = f.trim();
                             this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
                             this.#digitSprites.invalidate();
                         }
-                    }
-                }, { disabled: cfg.autoFontSize });
-                m0FontM.addItem('Codec Font Size...', () => {
-                    const s = GdiUtils.prompt('Codec Font Size (pt):', 'Font Size', cfg.codecFontSize);
-                    if (s !== null && s.trim() !== '') {
-                        const n = parseInt(s, 10);
-                        if (!Number.isNaN(n)) {
-                            cfg.codecFontSize = GdiUtils.clamp(n, 8, 80);
-                            this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                        }
-                    }
-                }, { disabled: cfg.autoFontSize });
-                m0FontM.addItem('Tech Font Size...', () => {
-                    const s = GdiUtils.prompt('Tech Font Size (pt):', 'Font Size', cfg.techFontSize);
-                    if (s !== null && s.trim() !== '') {
-                        const n = parseInt(s, 10);
-                        if (!Number.isNaN(n)) {
-                            cfg.techFontSize = GdiUtils.clamp(n, 8, 80);
-                            this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                        }
-                    }
-                }, { disabled: cfg.autoFontSize });
-            }, cfg.displayMode !== 0);
+                    }, { radio: cfg.clockFontName !== 'Digital' });
+                    m0FontM.addSeparator();
 
-            fontM.addSubMenu('Mode 1 (Text)', (m1FontM) => {
-                m1FontM.addItem('Show Title', () => {
-                    cfg.showM1Title = !cfg.showM1Title;
-                    this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
-                }, { checked: cfg.showM1Title });
-                m1FontM.addItem('Show Artist & Album', () => {
-                    cfg.showM1Album = !cfg.showM1Album;
-                    this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
-                }, { checked: cfg.showM1Album });
-                m1FontM.addItem('Show Codec Name', () => {
-                    cfg.showM1Codec = !cfg.showM1Codec;
-                    this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
-                    this.#mode1Cache.invalidate();
-                }, { checked: cfg.showM1Codec });
-                m1FontM.addItem('Show Tech Details', () => {
-                    cfg.showM1Tech = !cfg.showM1Tech;
-                    this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
-                    this.#mode1Cache.invalidate();
-                }, { checked: cfg.showM1Tech });
-                m1FontM.addSeparator();
+                    m0FontM.addItem('Italic (5\u00B0 Slanted)', () => {
+                        cfg.italicSlant = !cfg.italicSlant;
+                        this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
+                        this.#digitSprites.invalidate();
+                    }, { checked: cfg.italicSlant });
+                    m0FontM.addSeparator();
 
-                m1FontM.addItem('Text Row Font...', () => {
-                    const f = GdiUtils.prompt('Mode 1 Text Font Name:', 'Font Selection', cfg.textRowFontName);
-                    if (f?.trim()) { cfg.textRowFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
-                });
-                m1FontM.addItem('Text Row Font Size...', () => {
-                    const s = GdiUtils.prompt('Mode 1 Text Font Size (pt):', 'Font Size', cfg.textRowFontSize);
-                    if (s !== null && s.trim() !== '') {
-                        const n = parseInt(s, 10);
-                        if (!Number.isNaN(n)) {
-                            cfg.textRowFontSize = GdiUtils.clamp(n, 8, 100);
-                            this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                    m0FontM.addItem('Codec Font...', () => {
+                        const f = GdiUtils.prompt('Codec Font Name:', 'Font Selection', cfg.codecFontName);
+                        if (f?.trim()) { cfg.codecFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
+                    });
+                    m0FontM.addItem('Tech Font...', () => {
+                        const f = GdiUtils.prompt('Tech Details Font Name:', 'Font Selection', cfg.techFontName);
+                        if (f?.trim()) { cfg.techFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
+                    });
+                    m0FontM.addSeparator();
+
+                    m0FontM.addItem(`Clock Font Size (${cfg.clockFontSize}pt)...`, () => {
+                        const s = GdiUtils.prompt('Clock Font Size (pt):', 'Font Size', cfg.clockFontSize);
+                        if (s !== null && s.trim() !== '') {
+                            const n = parseInt(s, 10);
+                            if (!Number.isNaN(n)) {
+                                cfg.clockFontSize = GdiUtils.clamp(n, 8, 120);
+                                this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
+                                this.#digitSprites.invalidate();
+                            }
                         }
-                    }
-                }, { disabled: cfg.autoFontSize });
-                m1FontM.addItem(`Codec Font Size (Current: ${cfg.m1CodecFontSize > 0 ? cfg.m1CodecFontSize + 'pt' : 'Auto'})...`, () => {
-                    const s = GdiUtils.prompt('Mode 1 Codec Font Size (pt, 0=auto):', 'Font Size', cfg.m1CodecFontSize);
-                    if (s !== null && s.trim() !== '') {
-                        const n = parseInt(s, 10);
-                        if (!Number.isNaN(n)) {
-                            cfg.m1CodecFontSize = GdiUtils.clamp(n, 0, 80);
-                            this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                    }, { disabled: cfg.autoFontSize });
+                    m0FontM.addItem('Codec Font Size...', () => {
+                        const s = GdiUtils.prompt('Codec Font Size (pt):', 'Font Size', cfg.codecFontSize);
+                        if (s !== null && s.trim() !== '') {
+                            const n = parseInt(s, 10);
+                            if (!Number.isNaN(n)) {
+                                cfg.codecFontSize = GdiUtils.clamp(n, 8, 80);
+                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                            }
                         }
-                    }
+                    }, { disabled: cfg.autoFontSize });
+                    m0FontM.addItem('Tech Font Size...', () => {
+                        const s = GdiUtils.prompt('Tech Font Size (pt):', 'Font Size', cfg.techFontSize);
+                        if (s !== null && s.trim() !== '') {
+                            const n = parseInt(s, 10);
+                            if (!Number.isNaN(n)) {
+                                cfg.techFontSize = GdiUtils.clamp(n, 8, 80);
+                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                            }
+                        }
+                    }, { disabled: cfg.autoFontSize });
+                }, cfg.displayMode !== 0);
+
+                fontM.addSubMenu('Mode 1 (Text)', (m1FontM) => {
+                    m1FontM.addItem('Text Row Font...', () => {
+                        const f = GdiUtils.prompt('Mode 1 Text Font Name:', 'Font Selection', cfg.textRowFontName);
+                        if (f?.trim()) { cfg.textRowFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
+                    });
+                    m1FontM.addItem('Text Row Font Size...', () => {
+                        const s = GdiUtils.prompt('Mode 1 Text Font Size (pt):', 'Font Size', cfg.textRowFontSize);
+                        if (s !== null && s.trim() !== '') {
+                            const n = parseInt(s, 10);
+                            if (!Number.isNaN(n)) {
+                                cfg.textRowFontSize = GdiUtils.clamp(n, 8, 100);
+                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                            }
+                        }
+                    }, { disabled: cfg.autoFontSize });
+                    m1FontM.addItem(`Codec Font Size (Current: ${cfg.m1CodecFontSize > 0 ? cfg.m1CodecFontSize + 'pt' : 'Auto'})...`, () => {
+                        const s = GdiUtils.prompt('Mode 1 Codec Font Size (pt, 0=auto):', 'Font Size', cfg.m1CodecFontSize);
+                        if (s !== null && s.trim() !== '') {
+                            const n = parseInt(s, 10);
+                            if (!Number.isNaN(n)) {
+                                cfg.m1CodecFontSize = GdiUtils.clamp(n, 0, 80);
+                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                            }
+                        }
+                    });
+                }, cfg.displayMode !== 1);
+            });
+
+            appM.addSeparator();
+
+            appM.addSubMenu('Overlays & FX', (fxM) => {
+                fxM.addItem('Disable All Overlays', () => {
+                    cfg.overlayAllOff = !cfg.overlayAllOff;
+                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                    this.#backplate.invalidateOverlay();
+                }, { checked: cfg.overlayAllOff });
+                fxM.addSeparator();
+
+                fxM.addItem('Ghost Segments', () => {
+                    cfg.showGhost = !cfg.showGhost;
+                    this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
+                }, { checked: cfg.showGhost });
+
+                fxM.addItem('LCD Reflection', () => {
+                    cfg.useReflection = !cfg.useReflection;
+                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                    this.#backplate.invalidateOverlay();
+                }, { checked: cfg.useReflection });
+
+                fxM.addItem('Segment Shadow', () => {
+                    cfg.showShadow = !cfg.showShadow;
+                    this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
+                    this.#digitSprites.invalidate();
+                }, { checked: cfg.showShadow });
+
+                fxM.addItem('CRT Glow', () => {
+                    cfg.showGlow = !cfg.showGlow;
+                    this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
+                    this.#digitSprites.invalidate();
+                }, { checked: cfg.showGlow });
+
+                fxM.addItem('CRT Scanlines', () => {
+                    cfg.showScanlines = !cfg.showScanlines;
+                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                    this.#backplate.invalidateOverlay();
+                }, { checked: cfg.showScanlines });
+
+                fxM.addItem('Phosphor Mask', () => {
+                    cfg.showPhosphor = !cfg.showPhosphor;
+                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                    this.#backplate.invalidateOverlay();
+                }, { checked: cfg.showPhosphor });
+
+                fxM.addSeparator();
+                fxM.addSubMenu('Adjust Opacities', (opacityM) => {
+                    ['Clock', 'Ghost', 'Tech', 'Border', 'Background', 'Reflection', 'Shadow', 'Glow', 'Scanlines', 'Phosphor']
+                        .forEach((n) => opacityM.addItem(n, () => { this.#opacityTarget = n; }));
                 });
-            }, cfg.displayMode !== 1);
+            });
+
+            appM.addSubMenu('Frame / Padding', (frameM) => {
+                frameM.addSubMenu('Bezel / Overlay', (bzM) => {
+                    bzM.addItem('Enable Bezel Frame', () => {
+                        cfg.bezelEnabled = !cfg.bezelEnabled;
+                        if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
+                            cfg.bezelFile = bezelNames[0];
+                        }
+                        this.loadBezel();
+                        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                        this.#backplate.invalidateOverlay();
+                        this.saveAll();
+                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
+
+                    bzM.addSeparator();
+                    const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
+                    const curBzIdx = (cfg.bezelEnabled && curClean)
+                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
+                        : -1;
+
+                    bzM.addItem('None (No Bezel)', () => {
+                        cfg.bezelEnabled = false;
+                        cfg.bezelFile = '';
+                        this.loadBezel();
+                        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                        this.#backplate.invalidateOverlay();
+                    }, { radio: curBzIdx === -1 });
+
+                    if (bezelNames.length > 0) {
+                        bzM.addSeparator();
+                        bezelNames.forEach((name, bi) => {
+                            bzM.addItem(GdiUtils.escapeMenuLabel(name), () => {
+                                cfg.bezelEnabled = true;
+                                cfg.bezelFile = name;
+                                this.loadBezel();
+                                this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                                this.#backplate.invalidateOverlay();
+                            }, { radio: curBzIdx === bi });
+                        });
+                    }
+
+                    bzM.addSeparator();
+                    bzM.addItem('Set Bezel Folder...', () => {
+                        const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
+                        if (f) {
+                            const cleaned = GdiUtils.sanitizePath(f);
+                            const resolved = this.resolveProfileFolder(cleaned);
+                            if (resolved && utils.IsDirectory(resolved)) {
+                                cfg.bezelFolder = cleaned;
+                                this.#cachedBezelImages = null;
+                                this.#cachedBezelFolder = null;
+                                this.loadBezel();
+                                this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                                this.#backplate.invalidateOverlay();
+                            }
+                        }
+                    });
+                    bzM.addItem('Reload Bezel List', () => {
+                        this.#cachedBezelImages = null;
+                        this.#cachedBezelFolder = null;
+                        this.loadBezel();
+                        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                        this.#backplate.invalidateOverlay();
+                    });
+                });
+
+                frameM.addSubMenu('Border', (borderM) => {
+                    borderM.addItem(`Set Border Size... (Current: ${cfg.borderMode}px)`, () => {
+                        this.#positionAdjustMode = null;
+                        this.#opacityTarget = 'BorderSize';
+                    });
+                    borderM.addSeparator();
+                    borderM.addItem('Use Custom Border Color', () => {
+                        cfg.useCustomBorder = !cfg.useCustomBorder;
+                        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                        this.#backplate.invalidate();
+                    }, { checked: cfg.useCustomBorder });
+                    borderM.addItem('Setup Custom Border Color...', () => {
+                        const prev = cfg.custBorder >>> 0;
+                        const c = utils.ColourPicker(window.ID, prev);
+                        const next = (c | 0xFF000000) >>> 0;
+                        if (c !== -1 && next !== prev) {
+                            cfg.custBorder = next;
+                            cfg.useCustomBorder = true;
+                            this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+                            this.#backplate.invalidate();
+                        }
+                    });
+                });
+
+                frameM.addSubMenu('Padding', (padM) => {
+                    padM.addItem(`Left Padding... (${cfg.padLeft}px)`,     () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadLeft'; });
+                    padM.addItem(`Right Padding... (${cfg.padRight}px)`,   () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadRight'; });
+                    padM.addItem(`Top Padding... (${cfg.padTop}px)`,       () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadTop'; });
+                    padM.addItem(`Bottom Padding... (${cfg.padBottom}px)`, () => { this.#positionAdjustMode = null; this.#opacityTarget = 'PadBottom'; });
+                });
+            });
         });
 
-        // 5. Presets
+        // 4. Presets
         m.addSubMenu('Presets', (presetM) => {
-            presetM.addSubMenu('Load Preset', (loadM) => {
+            presetM.addSubMenu('Load', (loadM) => {
                 [1, 2, 3].forEach((i) => {
                     const hasPreset = Boolean(window.GetProperty(`LCD.Preset${i}`, null));
                     loadM.addItem(`Preset ${i}${hasPreset ? '' : ' (Empty)'}`, () => this.loadPreset(i), { disabled: !hasPreset });
                 });
             });
-            presetM.addSubMenu('Save Preset', (saveM) => {
+            presetM.addSubMenu('Save', (saveM) => {
                 [1, 2, 3].forEach((i) => {
                     saveM.addItem(`Preset ${i}`, () => this.savePreset(i));
                 });
@@ -2396,36 +2416,40 @@ class LcdTimerController {
         });
 
         m.addSeparator();
-        m.addItem('Reset Visual Settings to Defaults', () => {
-            this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: LcdTimerController.DEFAULTS });
-            if (!this.config.bezelFolder) this.config.bezelFolder = LcdTimerController.DEFAULTS.bezelFolder;
-            this.#positionAdjustMode = null;
-            this.#opacityTarget = null;
-            this.#dirtyFlags = LcdTimerController.DIRTY.ALL;
-            this.#backplate.invalidate();
-            this.#digitSprites.invalidate();
-            this.#mode1Cache.invalidate();
-            this.loadBezel();
-            this.startTimers();
-            if (this.config.displayMode === 0) this.refreshClock(true, false);
-        });
-        m.addItem('Factory Reset (All Settings & Overlays)...', () => {
-            const confirm = GdiUtils.prompt('Type YES to reset all settings, custom colors and bezel paths to factory defaults:', 'Confirm Factory Reset', '');
-            if (confirm?.toUpperCase() === 'YES') {
-                for (let p = 1; p <= 3; p++) window.SetProperty(`LCD.Preset${p}`, null);
-                this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: LcdTimerController.DEFAULTS });
+
+        // 5. Maintenance
+        m.addSubMenu('Maintenance', (maintM) => {
+            maintM.addItem('Reset Visual Settings to Defaults', () => {
+                this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: LcdTimerController.DEFAULTS });
+                if (!this.config.bezelFolder) this.config.bezelFolder = LcdTimerController.DEFAULTS.bezelFolder;
                 this.#positionAdjustMode = null;
                 this.#opacityTarget = null;
-                this.#cachedBezelImages = null;
-                this.#cachedBezelFolder = null;
-                this.loadBezel();
                 this.#dirtyFlags = LcdTimerController.DIRTY.ALL;
                 this.#backplate.invalidate();
                 this.#digitSprites.invalidate();
                 this.#mode1Cache.invalidate();
+                this.loadBezel();
                 this.startTimers();
                 if (this.config.displayMode === 0) this.refreshClock(true, false);
-            }
+            });
+            maintM.addItem('Factory Reset (All Settings & Overlays)...', () => {
+                const confirm = GdiUtils.prompt('Type YES to reset all settings, custom colors and bezel paths to factory defaults:', 'Confirm Factory Reset', '');
+                if (confirm?.toUpperCase() === 'YES') {
+                    for (let p = 1; p <= 3; p++) window.SetProperty(`LCD.Preset${p}`, null);
+                    this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: LcdTimerController.DEFAULTS });
+                    this.#positionAdjustMode = null;
+                    this.#opacityTarget = null;
+                    this.#cachedBezelImages = null;
+                    this.#cachedBezelFolder = null;
+                    this.loadBezel();
+                    this.#dirtyFlags = LcdTimerController.DIRTY.ALL;
+                    this.#backplate.invalidate();
+                    this.#digitSprites.invalidate();
+                    this.#mode1Cache.invalidate();
+                    this.startTimers();
+                    if (this.config.displayMode === 0) this.refreshClock(true, false);
+                }
+            });
         });
 
         const selected = m.track(x, y);

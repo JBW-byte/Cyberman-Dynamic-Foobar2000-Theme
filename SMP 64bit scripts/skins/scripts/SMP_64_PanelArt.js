@@ -1,6 +1,6 @@
 ﻿﻿'use strict';
 		   // ============== AUTHOR L.E.D. ============== \\
-		  // ==-== Panel Artwork and Trackinfo v5.2  ==-== \\
+		  // ==-== Panel Artwork and Trackinfo v5.3  ==-== \\
          // ====== Staged Resize Pipeline + Full Blur ===== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit PanelArt', { 
     author: 'L.E.D.', 
-    version: '5.2',
+    version: '5.3',
     features: { grab_focus: true } 
 });
 
@@ -2285,7 +2285,7 @@ class PanelArtController {
         gr.DrawString(text, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
     }
 
-    // ========================================================================================
+// ========================================================================================
     // CONTEXT MENU (DECLARATIVE MENU BUILDER)
     // ========================================================================================
     showContextMenu(x, y) {
@@ -2297,6 +2297,7 @@ class PanelArtController {
         const cfg = this.config;
         const m = new MenuBuilder();
         const bezelNames = this.listBezelNames();
+        const resolvedImageFolder = this.resolveProfileFolder(cfg.imageFolder);
 
         const reloadTrackOrDisplay = () => {
             this.#scanner.clearCaches();
@@ -2305,75 +2306,65 @@ class PanelArtController {
             else this.clearTrackDisplay();
         };
 
-        // 1. Bezel / Overlay
-        m.addSubMenu('Bezel / Overlay', (bezelM) => {
-            bezelM.addItem('Enable Bezel Frame', () => {
-                cfg.bezelEnabled = !cfg.bezelEnabled;
-                if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
-                    cfg.bezelFile = bezelNames[0];
-                }
-                this.loadBezel();
-                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                this.#rebuildOverlay();
-            }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
-
-            bezelM.addSeparator();
-            const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
-            const selIdx = (cfg.bezelEnabled && curClean)
-                ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
-                : -1;
-
-            bezelM.addItem('None (No Bezel)', () => {
-                cfg.bezelEnabled = false;
-                cfg.bezelFile = '';
-                this.loadBezel();
-                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                this.#rebuildOverlay();
-            }, { radio: selIdx === -1 });
-
-            bezelNames.forEach((name, bi) => {
-                const shortName = name.length > 42 ? `...${name.substring(name.length - 39)}` : name;
-                bezelM.addItem(GdiUtils.escapeMenuLabel(shortName), () => {
-                    cfg.bezelEnabled = true;
-                    cfg.bezelFile = name;
-                    this.loadBezel();
-                    this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                    this.#rebuildOverlay();
-                }, { radio: selIdx === bi });
+        // 4. View
+        m.addSubMenu('View', (viewM) => {
+            viewM.addItem('Enable Album Art', () => {
+                cfg.albumArtEnabled = !cfg.albumArtEnabled;
+                this.#dirtyFlags |= PanelArtController.DIRTY.LAYOUT;
+            }, { checked: cfg.albumArtEnabled });
+            viewM.addSubMenu('Placement Float', (floatM) => {
+                PanelArtController.VALID_FLOATS.forEach((flt) => {
+                    floatM.addItem(`Float: ${flt.toUpperCase()}`, () => {
+                        cfg.albumArtFloat = flt;
+                        this.#dirtyFlags |= PanelArtController.DIRTY.LAYOUT;
+                    }, { radio: cfg.albumArtFloat === flt });
+                });
             });
 
-            bezelM.addSeparator();
-            bezelM.addItem('Set Bezel Folder...', () => {
-                const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
-                if (f) {
-                    const cleaned = GdiUtils.sanitizePath(f);
-                    const resolved = this.resolveProfileFolder(cleaned);
-                    if (resolved && utils.IsDirectory(resolved)) {
-                        cfg.bezelFolder = cleaned;
-                        this.#cachedBezelImages = null;
-                        this.#cachedBezelFolder = null;
-                        this.loadBezel();
-                        this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                        this.#rebuildOverlay();
-                        this.saveAll();
-                    }
-                }
+            viewM.addSeparator();
+            viewM.addItem('Show Single Image', () => {
+                cfg.imageMode ? this.stopImageMode() : this.startImageMode(true);
+            }, { checked: cfg.imageMode });
+            viewM.addItem('Slide Show', () => {
+                cfg.slideMode ? this.stopSlideMode() : this.startSlideMode(true);
+            }, { checked: cfg.slideMode });
+
+            viewM.addSeparator();
+            viewM.addSubMenu('Horizontal Alignment', (alignHM) => {
+                ['Left', 'Center', 'Right'].forEach((lbl, i) => {
+                    alignHM.addItem(lbl, () => {
+                        cfg.layoutAlignH = i;
+                        this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
+                    }, { radio: cfg.layoutAlignH === i });
+                });
             });
-            bezelM.addItem('Reload Bezel List', () => {
-                this.#cachedBezelImages = null;
-                this.#cachedBezelFolder = null;
-                this.loadBezel();
-                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                this.#rebuildOverlay();
-                this.saveAll();
+            viewM.addSubMenu('Vertical Alignment', (alignVM) => {
+                [[2, 'Top'], [0, 'Center'], [1, 'Bottom']].forEach(([val, lbl]) => {
+                    alignVM.addItem(lbl, () => {
+                        cfg.layoutAlignV = val;
+                        this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
+                    }, { radio: cfg.layoutAlignV === val });
+                });
             });
+            viewM.addItem('Show Extra Info (Album/Date/Length)', () => {
+                cfg.extraInfoEnabled = !cfg.extraInfoEnabled;
+                this.#dirtyFlags |= (PanelArtController.DIRTY.LAYOUT | PanelArtController.DIRTY.TEXT);
+            }, { checked: cfg.extraInfoEnabled });
+            viewM.addItem('Text Drop Shadow', () => {
+                cfg.textShadowEnabled = !cfg.textShadowEnabled;
+                this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
+            }, { checked: cfg.textShadowEnabled });
+            viewM.addItem('Glitch Effect on Track Change', () => {
+                cfg.glitchEnabled = !cfg.glitchEnabled;
+                if (cfg.glitchEnabled) this.triggerGlitch();
+            }, { checked: cfg.glitchEnabled });
         });
 
         m.addSeparator();
 
-        // 2. Overlay Effects
-        m.addSubMenu('Overlay Effects', (overlayM) => {
-            overlayM.addSubMenu('Phosphor Palette', (phosphorM) => {
+        // 6. Appearance
+        m.addSubMenu('Appearance', (appearM) => {
+            appearM.addSubMenu('Colours (Phosphor Palette)', (phosphorM) => {
                 PanelArtController.PHOSPHOR_THEMES.forEach((pt, i) => {
                     phosphorM.addItem(pt.name, () => {
                         cfg.phosphorTheme = i;
@@ -2395,152 +2386,51 @@ class PanelArtController {
                 }, { radio: cfg.phosphorTheme === PanelArtController.PHOSPHOR_THEMES.length });
             });
 
-            overlayM.addSeparator();
-            overlayM.addItem('Disable All Overlays', () => {
-                cfg.overlayAllOff = !cfg.overlayAllOff;
-                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                this.#rebuildOverlay();
-            }, { checked: cfg.overlayAllOff });
-            overlayM.addSeparator();
-
-            overlayM.addItem('Reflection Highlight', () => {
-                cfg.showReflection = !cfg.showReflection;
-                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                this.#rebuildOverlay();
-            }, { checked: cfg.showReflection });
-            overlayM.addItem('CRT Outer Glow', () => {
-                cfg.showGlow = !cfg.showGlow;
-                if (this.#layout.artRect.w > 0) {
-                    this.#backdrop.checkGlow(this.#layout.artRect.w, this.#layout.artRect.h, cfg.showGlow, cfg.opGlow, cfg.overlayAllOff);
-                }
-            }, { checked: cfg.showGlow });
-            overlayM.addItem('CRT Scanlines', () => {
-                cfg.showScanlines = !cfg.showScanlines;
-                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                this.#rebuildOverlay();
-            }, { checked: cfg.showScanlines });
-            overlayM.addItem('Phosphor Mask', () => {
-                cfg.showPhosphor = !cfg.showPhosphor;
-                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                this.#rebuildOverlay();
-            }, { checked: cfg.showPhosphor });
-
-            overlayM.addSeparator();
-            overlayM.addSubMenu('Adjust Opacities', (opacityM) => {
-                opacityM.addItem(`Reflection Opacity... (${cfg.opReflection})`, () => this.setOpacityTarget('Reflection'));
-                opacityM.addItem(`Glow Opacity... (${cfg.opGlow})`,             () => this.setOpacityTarget('Glow'));
-                opacityM.addItem(`Scanlines Opacity... (${cfg.opScanlines})`,   () => this.setOpacityTarget('Scanlines'));
-                opacityM.addItem(`Phosphor Opacity... (${cfg.opPhosphor})`,     () => this.setOpacityTarget('Phosphor'));
-            });
-        });
-
-        // 3. Panel Layout & Art
-        m.addSubMenu('Panel Layout & Art', (panelM) => {
-            panelM.addSubMenu('Album Art', (artM) => {
-                artM.addItem('Enable Album Art', () => {
-                    cfg.albumArtEnabled = !cfg.albumArtEnabled;
-                    this.#dirtyFlags |= PanelArtController.DIRTY.LAYOUT;
-                }, { checked: cfg.albumArtEnabled });
-                artM.addSeparator();
-                artM.addSubMenu('Placement Float', (floatM) => {
-                    PanelArtController.VALID_FLOATS.forEach((flt) => {
-                        floatM.addItem(`Float: ${flt.toUpperCase()}`, () => {
-                            cfg.albumArtFloat = flt;
-                            this.#dirtyFlags |= PanelArtController.DIRTY.LAYOUT;
-                        }, { radio: cfg.albumArtFloat === flt });
-                    });
-                });
-                artM.addItem(`Art Padding... (${cfg.albumArtPadding}px)`, () => this.setOpacityTarget('Padding'));
-            });
-
-            panelM.addSubMenu('Text & Metadata', (textM) => {
-                textM.addSubMenu('Horizontal Alignment', (alignHM) => {
-                    ['Left', 'Center', 'Right'].forEach((lbl, i) => {
-                        alignHM.addItem(lbl, () => {
-                            cfg.layoutAlignH = i;
+            appearM.addSubMenu('Fonts', (fontM) => {
+                fontM.addItem(`Title Font... (${GdiUtils.escapeMenuLabel(cfg.titleFontName)}, ${cfg.titleFontSize}pt)`, () => {
+                    const f = GdiUtils.prompt('Title Font Name:', 'Typography', cfg.titleFontName);
+                    if (f === null) return;
+                    if (f.trim()) { cfg.titleFontName = f.trim(); this.#dirtyFlags |= PanelArtController.DIRTY.TEXT; }
+                    const s = GdiUtils.prompt('Title Font Size (pt):', 'Typography', cfg.titleFontSize);
+                    if (s !== null && s.trim() !== '') {
+                        const n = parseInt(s, 10);
+                        if (!Number.isNaN(n)) {
+                            cfg.titleFontSize = GdiUtils.clamp(n, 12, 100);
                             this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
-                        }, { radio: cfg.layoutAlignH === i });
-                    });
-                });
-                textM.addSubMenu('Vertical Alignment', (alignVM) => {
-                    [[2, 'Top'], [0, 'Center'], [1, 'Bottom']].forEach(([val, lbl]) => {
-                        alignVM.addItem(lbl, () => {
-                            cfg.layoutAlignV = val;
-                            this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
-                        }, { radio: cfg.layoutAlignV === val });
-                    });
-                });
-                textM.addSeparator();
-                textM.addItem('Text Drop Shadow', () => {
-                    cfg.textShadowEnabled = !cfg.textShadowEnabled;
-                    this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
-                }, { checked: cfg.textShadowEnabled });
-                textM.addItem('Show Extra Info (Album/Date/Length)', () => {
-                    cfg.extraInfoEnabled = !cfg.extraInfoEnabled;
-                    this.#dirtyFlags |= (PanelArtController.DIRTY.LAYOUT | PanelArtController.DIRTY.TEXT);
-                }, { checked: cfg.extraInfoEnabled });
-                textM.addSeparator();
-                textM.addSubMenu('Fonts', (fontM) => {
-                    fontM.addItem(`Title Font... (${cfg.titleFontName}, ${cfg.titleFontSize}pt)`, () => {
-                        const f = GdiUtils.prompt('Title Font Name:', 'Typography', cfg.titleFontName);
-                        if (f === null) return;
-                        if (f.trim()) { cfg.titleFontName = f.trim(); this.#dirtyFlags |= PanelArtController.DIRTY.TEXT; }
-                        const s = GdiUtils.prompt('Title Font Size (pt):', 'Typography', cfg.titleFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.titleFontSize = GdiUtils.clamp(n, 12, 100);
-                                this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
-                            }
                         }
-                    });
-                    fontM.addItem(`Artist Font... (${cfg.artistFontName}, ${cfg.artistFontSize}pt)`, () => {
-                        const f = GdiUtils.prompt('Artist Font Name:', 'Typography', cfg.artistFontName);
-                        if (f === null) return;
-                        if (f.trim()) { cfg.artistFontName = f.trim(); this.#dirtyFlags |= PanelArtController.DIRTY.TEXT; }
-                        const s = GdiUtils.prompt('Artist Font Size (pt):', 'Typography', cfg.artistFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.artistFontSize = GdiUtils.clamp(n, 10, 80);
-                                this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
-                            }
-                        }
-                    });
-                    fontM.addItem(`Extra Info Font... (${cfg.extraFontName}, ${cfg.extraFontSize}pt)`, () => {
-                        const f = GdiUtils.prompt('Extra Info Font Name:', 'Typography', cfg.extraFontName);
-                        if (f === null) return;
-                        if (f.trim()) { cfg.extraFontName = f.trim(); this.#dirtyFlags |= PanelArtController.DIRTY.TEXT; }
-                        const s = GdiUtils.prompt('Extra Font Size (pt):', 'Typography', cfg.extraFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.extraFontSize = GdiUtils.clamp(n, 8, 60);
-                                this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
-                            }
-                        }
-                    });
-                });
-            });
-
-            panelM.addSubMenu('Border & Padding', (borderM) => {
-                borderM.addItem(`Set Border Size... (${cfg.borderSize}px)`, () => this.setOpacityTarget('Border Size'));
-                borderM.addItem('Change Border Color...', () => {
-                    const c = utils.ColourPicker(window.ID, cfg.borderColor);
-                    if (c !== -1) {
-                        cfg.borderColor = (c | 0xFF000000) >>> 0;
-                        this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
-                        this.#rebuildOverlay();
                     }
                 });
-                borderM.addSeparator();
-                borderM.addItem(`Left Padding... (${cfg.padLeft}px)`,     () => this.setOpacityTarget('Left Padding'));
-                borderM.addItem(`Right Padding... (${cfg.padRight}px)`,   () => this.setOpacityTarget('Right Padding'));
-                borderM.addItem(`Top Padding... (${cfg.padTop}px)`,       () => this.setOpacityTarget('Top Padding'));
-                borderM.addItem(`Bottom Padding... (${cfg.padBottom}px)`, () => this.setOpacityTarget('Bottom Padding'));
+                fontM.addItem(`Artist Font... (${GdiUtils.escapeMenuLabel(cfg.artistFontName)}, ${cfg.artistFontSize}pt)`, () => {
+                    const f = GdiUtils.prompt('Artist Font Name:', 'Typography', cfg.artistFontName);
+                    if (f === null) return;
+                    if (f.trim()) { cfg.artistFontName = f.trim(); this.#dirtyFlags |= PanelArtController.DIRTY.TEXT; }
+                    const s = GdiUtils.prompt('Artist Font Size (pt):', 'Typography', cfg.artistFontSize);
+                    if (s !== null && s.trim() !== '') {
+                        const n = parseInt(s, 10);
+                        if (!Number.isNaN(n)) {
+                            cfg.artistFontSize = GdiUtils.clamp(n, 10, 80);
+                            this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
+                        }
+                    }
+                });
+                fontM.addItem(`Extra Info Font... (${GdiUtils.escapeMenuLabel(cfg.extraFontName)}, ${cfg.extraFontSize}pt)`, () => {
+                    const f = GdiUtils.prompt('Extra Info Font Name:', 'Typography', cfg.extraFontName);
+                    if (f === null) return;
+                    if (f.trim()) { cfg.extraFontName = f.trim(); this.#dirtyFlags |= PanelArtController.DIRTY.TEXT; }
+                    const s = GdiUtils.prompt('Extra Font Size (pt):', 'Typography', cfg.extraFontSize);
+                    if (s !== null && s.trim() !== '') {
+                        const n = parseInt(s, 10);
+                        if (!Number.isNaN(n)) {
+                            cfg.extraFontSize = GdiUtils.clamp(n, 8, 60);
+                            this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
+                        }
+                    }
+                });
             });
 
-            panelM.addSubMenu('Background', (bgM) => {
+            appearM.addSeparator();
+
+            appearM.addSubMenu('Background', (bgM) => {
                 bgM.addItem('Use UI Color', () => {
                     cfg.bgUseUIColor = !cfg.bgUseUIColor;
                     this.#dirtyFlags |= PanelArtController.DIRTY.BACKGROUND;
@@ -2584,13 +2474,168 @@ class PanelArtController {
                     });
                 });
             });
+
+            appearM.addSubMenu('Overlays & FX', (overlayM) => {
+                overlayM.addItem('Disable All Overlays', () => {
+                    cfg.overlayAllOff = !cfg.overlayAllOff;
+                    this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                    this.#rebuildOverlay();
+                }, { checked: cfg.overlayAllOff });
+                overlayM.addSeparator();
+
+                overlayM.addItem('Reflection Highlight', () => {
+                    cfg.showReflection = !cfg.showReflection;
+                    this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                    this.#rebuildOverlay();
+                }, { checked: cfg.showReflection });
+                overlayM.addItem('CRT Outer Glow', () => {
+                    cfg.showGlow = !cfg.showGlow;
+                    if (this.#layout.artRect.w > 0) {
+                        this.#backdrop.checkGlow(this.#layout.artRect.w, this.#layout.artRect.h, cfg.showGlow, cfg.opGlow, cfg.overlayAllOff);
+                    }
+                }, { checked: cfg.showGlow });
+                overlayM.addItem('CRT Scanlines', () => {
+                    cfg.showScanlines = !cfg.showScanlines;
+                    this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                    this.#rebuildOverlay();
+                }, { checked: cfg.showScanlines });
+                overlayM.addItem('Phosphor Mask', () => {
+                    cfg.showPhosphor = !cfg.showPhosphor;
+                    this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                    this.#rebuildOverlay();
+                }, { checked: cfg.showPhosphor });
+
+                overlayM.addSeparator();
+                overlayM.addSubMenu('Adjust Opacities', (opacityM) => {
+                    opacityM.addItem(`Reflection Opacity... (${cfg.opReflection})`, () => this.setOpacityTarget('Reflection'));
+                    opacityM.addItem(`Glow Opacity... (${cfg.opGlow})`,             () => this.setOpacityTarget('Glow'));
+                    opacityM.addItem(`Scanlines Opacity... (${cfg.opScanlines})`,   () => this.setOpacityTarget('Scanlines'));
+                    opacityM.addItem(`Phosphor Opacity... (${cfg.opPhosphor})`,     () => this.setOpacityTarget('Phosphor'));
+                });
+            });
+
+            appearM.addSubMenu('Frame / Padding', (frameM) => {
+                frameM.addSubMenu('Bezel / Overlay', (bezelM) => {
+                    bezelM.addItem('Enable Bezel Frame', () => {
+                        cfg.bezelEnabled = !cfg.bezelEnabled;
+                        if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
+                            cfg.bezelFile = bezelNames[0];
+                        }
+                        this.loadBezel();
+                        this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                        this.#rebuildOverlay();
+                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
+
+                    bezelM.addSeparator();
+                    const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
+                    const selIdx = (cfg.bezelEnabled && curClean)
+                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
+                        : -1;
+
+                    bezelM.addItem('None (No Bezel)', () => {
+                        cfg.bezelEnabled = false;
+                        cfg.bezelFile = '';
+                        this.loadBezel();
+                        this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                        this.#rebuildOverlay();
+                    }, { radio: selIdx === -1 });
+
+                    bezelNames.forEach((name, bi) => {
+                        const shortName = name.length > 42 ? `...${name.substring(name.length - 39)}` : name;
+                        bezelM.addItem(GdiUtils.escapeMenuLabel(shortName), () => {
+                            cfg.bezelEnabled = true;
+                            cfg.bezelFile = name;
+                            this.loadBezel();
+                            this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                            this.#rebuildOverlay();
+                        }, { radio: selIdx === bi });
+                    });
+
+                    bezelM.addSeparator();
+                    bezelM.addItem('Set Bezel Folder...', () => {
+                        const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
+                        if (f) {
+                            const cleaned = GdiUtils.sanitizePath(f);
+                            const resolved = this.resolveProfileFolder(cleaned);
+                            if (resolved && utils.IsDirectory(resolved)) {
+                                cfg.bezelFolder = cleaned;
+                                this.#cachedBezelImages = null;
+                                this.#cachedBezelFolder = null;
+                                this.loadBezel();
+                                this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                                this.#rebuildOverlay();
+                                this.saveAll();
+                            }
+                        }
+                    });
+                    bezelM.addItem('Reload Bezel List', () => {
+                        this.#cachedBezelImages = null;
+                        this.#cachedBezelFolder = null;
+                        this.loadBezel();
+                        this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                        this.#rebuildOverlay();
+                        this.saveAll();
+                    });
+                });
+
+                frameM.addSubMenu('Border', (borderM) => {
+                    borderM.addItem(`Set Border Size... (${cfg.borderSize}px)`, () => this.setOpacityTarget('Border Size'));
+                    borderM.addItem('Change Border Color...', () => {
+                        const c = utils.ColourPicker(window.ID, cfg.borderColor);
+                        if (c !== -1) {
+                            cfg.borderColor = (c | 0xFF000000) >>> 0;
+                            this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
+                            this.#rebuildOverlay();
+                        }
+                    });
+                });
+
+                frameM.addSubMenu('Padding', (padM) => {
+                    padM.addItem(`Art Padding... (${cfg.albumArtPadding}px)`, () => this.setOpacityTarget('Padding'));
+                    padM.addSeparator();
+                    padM.addItem(`Left Padding... (${cfg.padLeft}px)`,     () => this.setOpacityTarget('Left Padding'));
+                    padM.addItem(`Right Padding... (${cfg.padRight}px)`,   () => this.setOpacityTarget('Right Padding'));
+                    padM.addItem(`Top Padding... (${cfg.padTop}px)`,       () => this.setOpacityTarget('Top Padding'));
+                    padM.addItem(`Bottom Padding... (${cfg.padBottom}px)`, () => this.setOpacityTarget('Bottom Padding'));
+                });
+            });
+        });
+
+        // 7. Presets
+        m.addSubMenu('Presets', (presetM) => {
+            presetM.addSubMenu('Load', (loadM) => {
+                [1, 2, 3].forEach((i) => {
+                    const hasPreset = Boolean(window.GetProperty(`PA.Preset${i}`, null));
+                    loadM.addItem(`Preset ${i}${hasPreset ? '' : ' (Empty)'}`, () => this.loadPreset(i), { disabled: !hasPreset });
+                });
+            });
+            presetM.addSubMenu('Save', (saveM) => {
+                [1, 2, 3].forEach((i) => {
+                    saveM.addItem(`Preset ${i}`, () => this.savePreset(i));
+                });
+            });
         });
 
         m.addSeparator();
 
-        // 4. Custom Artwork Folders
-        m.addSubMenu('Custom Artwork Folders', (customFM) => {
-            customFM.addItem('Add Custom Folder Path...', () => {
+        // 8. Artwork
+        m.addSubMenu('Artwork', (artM) => {
+            artM.addItem('Reload Artwork', () => {
+                this.#scanner.clearCaches();
+                this.#slideImages = null;
+                this.#cachedBezelImages = null;
+                this.#cachedBezelFolder = null;
+                this.#currentCoverPath = '';
+                this.#currentArtKey = '';
+                this.loadBezel();
+                if (cfg.slideMode) this.startSlideMode(false);
+                else if (cfg.imageMode) this.startImageMode(false);
+                else if (fb.IsPlaying) this.loadArtworkForTrack(fb.GetNowPlaying(), false);
+                else this.clearTrackDisplay();
+            });
+
+            artM.addSeparator();
+            artM.addItem('Add Custom Folder Path...', () => {
                 const f = GdiUtils.prompt('Enter folder path for artwork search:', 'Add Custom Artwork Folder', '');
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
@@ -2602,8 +2647,7 @@ class PanelArtController {
                     }
                 }
             });
-            customFM.addSeparator();
-            customFM.addSubMenu('Folder Match Depth', (depthM) => {
+            artM.addSubMenu('Folder Match Depth', (depthM) => {
                 [1, 2, 3, 4].forEach((d) => {
                     depthM.addItem(`${d} Sub-folder${d > 1 ? 's' : ''} Deep`, () => {
                         cfg.customFolderDepth = d;
@@ -2613,116 +2657,76 @@ class PanelArtController {
                 });
             });
             if (this.#customFolders.length > 0) {
-                customFM.addSeparator();
+                artM.addSeparator();
                 this.#customFolders.forEach((f, i) => {
                     const shortName = f.length > 45 ? `...${f.substring(f.length - 42)}` : f;
-                    customFM.addItem(`Remove: ${GdiUtils.escapeMenuLabel(shortName)}`, () => {
+                    artM.addItem(`Remove: ${GdiUtils.escapeMenuLabel(shortName)}`, () => {
                         this.#customFolders.splice(i, 1);
                         this.saveAll();
                         reloadTrackOrDisplay();
                     });
                 });
-                customFM.addSeparator();
-                customFM.addItem('Clear All Custom Folders', () => {
+                artM.addSeparator();
+                artM.addItem('Clear All Custom Folders', () => {
                     this.#customFolders = [];
                     this.saveAll();
                     reloadTrackOrDisplay();
                 });
             }
-        });
 
-        const resolvedImageFolder = this.resolveProfileFolder(cfg.imageFolder);
-        m.addItem((resolvedImageFolder && utils.IsDirectory(resolvedImageFolder)) ? 'Change Image Folder...' : 'Set Image Folder...', () => {
-            const f = GdiUtils.prompt('Enter custom image folder path for slideshow/display:', 'Set Image Folder', cfg.imageFolder);
-            if (f) {
-                const cleaned = GdiUtils.sanitizePath(f);
-                const resolved = this.resolveProfileFolder(cleaned);
-                if (resolved && utils.IsDirectory(resolved)) {
-                    cfg.imageFolder = cleaned;
-                    this.#slideImages = null;
-                    this.saveAll();
-                    if (cfg.imageMode) this.startImageMode(false);
-                    else if (cfg.slideMode) this.startSlideMode(false);
+            artM.addSeparator();
+            artM.addItem((resolvedImageFolder && utils.IsDirectory(resolvedImageFolder)) ? 'Change Image Folder...' : 'Set Image Folder...', () => {
+                const f = GdiUtils.prompt('Enter custom image folder path for slideshow/display:', 'Set Image Folder', cfg.imageFolder);
+                if (f) {
+                    const cleaned = GdiUtils.sanitizePath(f);
+                    const resolved = this.resolveProfileFolder(cleaned);
+                    if (resolved && utils.IsDirectory(resolved)) {
+                        cfg.imageFolder = cleaned;
+                        this.#slideImages = null;
+                        this.saveAll();
+                        if (cfg.imageMode) this.startImageMode(false);
+                        else if (cfg.slideMode) this.startSlideMode(false);
+                    }
                 }
-            }
-        });
-        m.addItem('Show Single Image', () => {
-            cfg.imageMode ? this.stopImageMode() : this.startImageMode(true);
-        }, { checked: cfg.imageMode });
-        m.addItem('Slide Show', () => {
-            cfg.slideMode ? this.stopSlideMode() : this.startSlideMode(true);
-        }, { checked: cfg.slideMode });
-
-        m.addSeparator();
-
-        // 5. Presets
-        m.addSubMenu('Presets', (presetM) => {
-            presetM.addSubMenu('Load Preset', (loadM) => {
-                [1, 2, 3].forEach((i) => {
-                    const hasPreset = Boolean(window.GetProperty(`PA.Preset${i}`, null));
-                    loadM.addItem(`Preset ${i}${hasPreset ? '' : ' (Empty)'}`, () => this.loadPreset(i), { disabled: !hasPreset });
-                });
-            });
-            presetM.addSubMenu('Save Preset', (saveM) => {
-                [1, 2, 3].forEach((i) => {
-                    saveM.addItem(`Preset ${i}`, () => this.savePreset(i));
-                });
             });
         });
 
-        m.addSeparator();
-        m.addItem('Glitch Effect on Track Change', () => {
-            cfg.glitchEnabled = !cfg.glitchEnabled;
-            if (cfg.glitchEnabled) this.triggerGlitch();
-        }, { checked: cfg.glitchEnabled });
-
-        m.addItem('Reload Artwork', () => {
-            this.#scanner.clearCaches();
-            this.#slideImages = null;
-            this.#cachedBezelImages = null;
-            this.#cachedBezelFolder = null;
-            this.#currentCoverPath = '';
-            this.#currentArtKey = '';
-            this.loadBezel();
-            if (cfg.slideMode) this.startSlideMode(false);
-            else if (cfg.imageMode) this.startImageMode(false);
-            else if (fb.IsPlaying) this.loadArtworkForTrack(fb.GetNowPlaying(), false);
-            else this.clearTrackDisplay();
-        });
-
-        m.addItem('Reset Visual Settings to Defaults', () => {
-            this.stopSlideMode(false);
-            this.stopImageMode(false);
-            this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: PanelArtController.DEFAULTS });
-            if (!this.config.bezelFolder) this.config.bezelFolder = PanelArtController.DEFAULTS.bezelFolder;
-            this.#scanner.clearCaches();
-            this.loadBezel();
-            this.#dirtyFlags = PanelArtController.DIRTY.ALL;
-            this.#rebuildBackground();
-            this.#rebuildOverlay();
-            if (fb.IsPlaying) this.loadArtworkForTrack(fb.GetNowPlaying(), false);
-            else this.clearTrackDisplay();
-        });
-
-        m.addItem('Factory Reset (All Settings & Folders)...', () => {
-            const confirm = GdiUtils.prompt('Type YES to reset all settings, custom folders and paths to factory defaults:', 'Confirm Factory Reset', '');
-            if (confirm?.toUpperCase() === 'YES') {
+        // 9. Maintenance
+        m.addSubMenu('Maintenance', (maintM) => {
+            maintM.addItem('Reset Visual Settings to Defaults', () => {
                 this.stopSlideMode(false);
                 this.stopImageMode(false);
-                this.#customFolders = [];
-                for (let p = 1; p <= 3; p++) window.SetProperty(`PA.Preset${p}`, null);
-                this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: PanelArtController.DEFAULTS });
+                this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: PanelArtController.DEFAULTS });
+                if (!this.config.bezelFolder) this.config.bezelFolder = PanelArtController.DEFAULTS.bezelFolder;
                 this.#scanner.clearCaches();
-                this.#cachedBezelImages = null;
-                this.#cachedBezelFolder = null;
-                this.#slideImages = null;
                 this.loadBezel();
                 this.#dirtyFlags = PanelArtController.DIRTY.ALL;
                 this.#rebuildBackground();
                 this.#rebuildOverlay();
                 if (fb.IsPlaying) this.loadArtworkForTrack(fb.GetNowPlaying(), false);
                 else this.clearTrackDisplay();
-            }
+            });
+
+            maintM.addItem('Factory Reset (All Settings & Folders)...', () => {
+                const confirm = GdiUtils.prompt('Type YES to reset all settings, custom folders and paths to factory defaults:', 'Confirm Factory Reset', '');
+                if (confirm?.toUpperCase() === 'YES') {
+                    this.stopSlideMode(false);
+                    this.stopImageMode(false);
+                    this.#customFolders = [];
+                    for (let p = 1; p <= 3; p++) window.SetProperty(`PA.Preset${p}`, null);
+                    this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: PanelArtController.DEFAULTS });
+                    this.#scanner.clearCaches();
+                    this.#cachedBezelImages = null;
+                    this.#cachedBezelFolder = null;
+                    this.#slideImages = null;
+                    this.loadBezel();
+                    this.#dirtyFlags = PanelArtController.DIRTY.ALL;
+                    this.#rebuildBackground();
+                    this.#rebuildOverlay();
+                    if (fb.IsPlaying) this.loadArtworkForTrack(fb.GetNowPlaying(), false);
+                    else this.clearTrackDisplay();
+                }
+            });
         });
 
         const selected = m.track(x, y);
@@ -2731,7 +2735,7 @@ class PanelArtController {
         this.requestSave();
         window.Repaint();
         return true;
-    }
+    }    
 
     // ========================================================================================
     // EVENT DELEGATION

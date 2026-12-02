@@ -1,6 +1,6 @@
 ﻿'use strict';
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Disc Spin V5.9 =======- \\
+		     // -======= SMP 64bit Disc Spin V6.0 =======- \\
 		    // -====== Spins Disc + Artwork + Cover ======- \\
 
     // ===================*** Foobar2000 64bit ***================== \\
@@ -19,7 +19,7 @@
 
 window.DefineScript('SMP 64bit Disc Spin', { 
     author: 'L.E.D.', 
-    version: '5.9',
+    version: '6.0',
     features: { grab_focus: true } 
 });
 
@@ -2683,162 +2683,100 @@ class DiscSpinController {
             else this.restoreLastAlbum();
         };
 
-        m.addItem('Album Art Only (Static)', () => {
-            cfg.useAlbumArtOnly = !cfg.useAlbumArtOnly;
-            this.#geom.valid = false;
-            this.updateDiscArtwork();
-            this.startSpinTimer();
-            this.#rebuildOverlay();
-        }, { checked: cfg.useAlbumArtOnly });
+        // 4. View
+        m.addSubMenu('View', (viewM) => {
+            viewM.addItem('Album Art Only (Static)', () => {
+                cfg.useAlbumArtOnly = !cfg.useAlbumArtOnly;
+                this.#geom.valid = false;
+                this.updateDiscArtwork();
+                this.startSpinTimer();
+                this.#rebuildOverlay();
+            }, { checked: cfg.useAlbumArtOnly });
 
-        m.addItem('Spinning Enabled', () => {
-            cfg.spinningEnabled = !cfg.spinningEnabled;
-            this.startSpinTimer();
-        }, { checked: cfg.spinningEnabled });
+            viewM.addItem('Spinning Enabled', () => {
+                cfg.spinningEnabled = !cfg.spinningEnabled;
+                this.startSpinTimer();
+            }, { checked: cfg.spinningEnabled });
 
-        m.addItem('Keep Aspect Ratio', () => {
-            cfg.keepAspectRatio = !cfg.keepAspectRatio;
-            this.#geom.valid = false;
-            this.#updateGeometry(window.Width, window.Height);
-        }, { checked: cfg.keepAspectRatio });
+            viewM.addItem('Keep Aspect Ratio', () => {
+                cfg.keepAspectRatio = !cfg.keepAspectRatio;
+                this.#geom.valid = false;
+                this.#updateGeometry(window.Width, window.Height);
+            }, { checked: cfg.keepAspectRatio });
 
-        m.addSeparator();
+            viewM.addSeparator();
 
-        // Disc Settings
-        m.addSubMenu('Disc Settings', (discM) => {
-            discM.addSubMenu('Rotation Speed', (speedM) => {
-                [1.0, 2.0, 3.0, 4.0, 5.0].forEach((spd) => {
-                    speedM.addItem(`${spd.toFixed(1)}x Speed`, () => {
-                        cfg.spinSpeed = spd;
-                        this.startSpinTimer();
-                    }, { radio: cfg.spinSpeed === spd });
+            viewM.addSubMenu('Disc Settings', (discM) => {
+                discM.addSubMenu('Rotation Speed', (speedM) => {
+                    [1.0, 2.0, 3.0, 4.0, 5.0].forEach((spd) => {
+                        speedM.addItem(`${spd.toFixed(1)}x Speed`, () => {
+                            cfg.spinSpeed = spd;
+                            this.startSpinTimer();
+                        }, { radio: cfg.spinSpeed === spd });
+                    });
                 });
-            });
 
-            discM.addSubMenu('Frame Rate', (fpsM) => {
-                fpsM.addItem('30 FPS (Power Saver)', () => { cfg.spinFPS = 30; this.startSpinTimer(); }, { radio: cfg.spinFPS === 30 });
-                fpsM.addItem('60 FPS (Ultra Smooth)', () => { cfg.spinFPS = 60; this.startSpinTimer(); }, { radio: cfg.spinFPS === 60 });
-            });
-
-            discM.addSubMenu('Mask Type', (maskM) => {
-                DiscSpinController.MASK_TYPES.forEach((mt) => {
-                    maskM.addItem(mt.name, () => {
-                        cfg.maskType = mt.id;
-                        cfg.userOverrideMask = true;
-                        this.updateDiscArtwork();
-                    }, { radio: cfg.maskType === mt.id });
+                discM.addSubMenu('Frame Rate', (fpsM) => {
+                    fpsM.addItem('30 FPS (Power Saver)', () => { cfg.spinFPS = 30; this.startSpinTimer(); }, { radio: cfg.spinFPS === 30 });
+                    fpsM.addItem('60 FPS (Ultra Smooth)', () => { cfg.spinFPS = 60; this.startSpinTimer(); }, { radio: cfg.spinFPS === 60 });
                 });
-                maskM.addSeparator();
-                maskM.addItem('Lock Selected Mask (Disable Auto-Detect)', () => {
-                    cfg.userOverrideMask = !cfg.userOverrideMask;
-                    if (!cfg.userOverrideMask) {
-                        this.autoDetectMask(this.#currentDiscPath);
-                        this.updateDiscArtwork();
-                    }
-                }, { checked: cfg.userOverrideMask });
-            });
 
-            discM.addSubMenu('Scaling Quality', (interpM) => {
-                ['Nearest Neighbor (Fastest)', 'Low Quality', 'Bilinear (High Quality)'].forEach((name, i) => {
-                    interpM.addItem(name, () => {
-                        cfg.interpolationMode = i;
-                        this.updateDiscArtwork();
-                    }, { radio: cfg.interpolationMode === i });
-                });
-            });
-
-            discM.addSubMenu('Base Disc Size', (sizeM) => {
-                SIZES.forEach((sz) => {
-                    sizeM.addItem(`Base Size: ${sz}px`, () => {
-                        cfg.maxImageSize = sz;
-                        this.#discProc.clearNormalizedCache();
-                        this.updateDiscArtwork();
-                    }, { radio: cfg.maxImageSize === sz });
-                });
-                sizeM.addSeparator();
-                sizeM.addItem(`Custom Base Size... (${cfg.maxImageSize}px)`, () => {
-                    const val = GdiUtils.prompt('Enter base disc size in pixels (125-2000):', 'Base Disc Size', cfg.maxImageSize);
-                    if (val !== null && val.trim() !== '') {
-                        const n = parseInt(val, 10);
-                        if (!Number.isNaN(n)) {
-                            cfg.maxImageSize = GdiUtils.clamp(n, 125, 2000);
-                            this.#discProc.clearNormalizedCache();
+                discM.addSubMenu('Mask Type', (maskM) => {
+                    DiscSpinController.MASK_TYPES.forEach((mt) => {
+                        maskM.addItem(mt.name, () => {
+                            cfg.maskType = mt.id;
+                            cfg.userOverrideMask = true;
+                            this.updateDiscArtwork();
+                        }, { radio: cfg.maskType === mt.id });
+                    });
+                    maskM.addSeparator();
+                    maskM.addItem('Lock Selected Mask (Disable Auto-Detect)', () => {
+                        cfg.userOverrideMask = !cfg.userOverrideMask;
+                        if (!cfg.userOverrideMask) {
+                            this.autoDetectMask(this.#currentDiscPath);
                             this.updateDiscArtwork();
                         }
-                    }
-                }, { radio: !SIZES.includes(cfg.maxImageSize) });
+                    }, { checked: cfg.userOverrideMask });
+                });
+
+                discM.addSubMenu('Scaling Quality', (interpM) => {
+                    ['Nearest Neighbor (Fastest)', 'Low Quality', 'Bilinear (High Quality)'].forEach((name, i) => {
+                        interpM.addItem(name, () => {
+                            cfg.interpolationMode = i;
+                            this.updateDiscArtwork();
+                        }, { radio: cfg.interpolationMode === i });
+                    });
+                });
+
+                discM.addSubMenu('Base Disc Size', (sizeM) => {
+                    SIZES.forEach((sz) => {
+                        sizeM.addItem(`Base Size: ${sz}px`, () => {
+                            cfg.maxImageSize = sz;
+                            this.#discProc.clearNormalizedCache();
+                            this.updateDiscArtwork();
+                        }, { radio: cfg.maxImageSize === sz });
+                    });
+                    sizeM.addSeparator();
+                    sizeM.addItem(`Custom Base Size... (${cfg.maxImageSize}px)`, () => {
+                        const val = GdiUtils.prompt('Enter base disc size in pixels (125-2000):', 'Base Disc Size', cfg.maxImageSize);
+                        if (val !== null && val.trim() !== '') {
+                            const n = parseInt(val, 10);
+                            if (!Number.isNaN(n)) {
+                                cfg.maxImageSize = GdiUtils.clamp(n, 125, 2000);
+                                this.#discProc.clearNormalizedCache();
+                                this.updateDiscArtwork();
+                            }
+                        }
+                    }, { radio: !SIZES.includes(cfg.maxImageSize) });
+                });
             });
         });
 
-        // Appearance
-        m.addSubMenu('Appearance', (overlayM) => {
-            overlayM.addSubMenu('Bezel / Overlay', (bzM) => {
-                bzM.addItem('Enable Bezel Frame', () => {
-                    cfg.bezelEnabled = !cfg.bezelEnabled;
-                    if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
-                        cfg.bezelFile = bezelNames[0];
-                    }
-                    this.loadBezel();
-                    this.#rebuildOverlay();
-                }, { checked: cfg.bezelEnabled });
+        m.addSeparator();
 
-                bzM.addSeparator();
-                const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
-                const currentBzIdx = (cfg.bezelEnabled && curClean)
-                    ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
-                    : -1;
-
-                bzM.addItem('None (No Bezel)', () => {
-                    cfg.bezelEnabled = false;
-                    cfg.bezelFile = '';
-                    this.loadBezel();
-                    this.#rebuildOverlay();
-                }, { radio: currentBzIdx === -1 });
-
-                if (bezelNames.length > 0) {
-                    bzM.addSeparator();
-                    bezelNames.forEach((name, bi) => {
-                        bzM.addItem(GdiUtils.escapeMenuLabel(name), () => {
-                            cfg.bezelEnabled = true;
-                            cfg.bezelFile = name;
-                            this.loadBezel();
-                            this.#rebuildOverlay();
-                        }, { radio: currentBzIdx === bi });
-                    });
-                }
-
-                bzM.addSeparator();
-                bzM.addItem('Set Bezel Folder...', () => {
-                    const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
-                    if (f) {
-                        const cleaned = GdiUtils.sanitizePath(f);
-                        const resolved = this.resolveProfileFolder(cleaned);
-                        if (resolved && utils.IsDirectory(resolved)) {
-                            cfg.bezelFolder = cleaned;
-                            this.#cachedBezelImages = null;
-                            this.#cachedBezelFolder = null;
-                            this.loadBezel();
-                            this.#rebuildOverlay();
-                            this.saveAll();
-                        }
-                    }
-                });
-                bzM.addItem('Reload Bezel List', () => {
-                    this.#cachedBezelImages = null;
-                    this.#cachedBezelFolder = null;
-                    this.loadBezel();
-                    this.#rebuildOverlay();
-                    this.saveAll();
-                });
-
-                bzM.addSeparator();
-                bzM.addItem(`Left Padding... (${cfg.padLeft}px)`,     () => this.setOpacityTarget('Left Padding'));
-                bzM.addItem(`Right Padding... (${cfg.padRight}px)`,   () => this.setOpacityTarget('Right Padding'));
-                bzM.addItem(`Top Padding... (${cfg.padTop}px)`,       () => this.setOpacityTarget('Top Padding'));
-                bzM.addItem(`Bottom Padding... (${cfg.padBottom}px)`, () => this.setOpacityTarget('Bottom Padding'));
-            });
-
-            overlayM.addSubMenu('Phosphor Palette', (phosphorM) => {
+        // 6. Appearance
+        m.addSubMenu('Appearance', (appearM) => {
+            appearM.addSubMenu('Colours (Phosphor Palette)', (phosphorM) => {
                 DiscSpinController.PHOSPHOR_THEMES.forEach((pt, i) => {
                     phosphorM.addItem(pt.name, () => {
                         cfg.phosphorTheme = i;
@@ -2858,90 +2796,188 @@ class DiscSpinController {
                 }, { radio: cfg.phosphorTheme === DiscSpinController.PHOSPHOR_THEMES.length });
             });
 
-            overlayM.addSeparator();
-            overlayM.addItem('Disable All Overlays', () => {
-                cfg.overlayAllOff = !cfg.overlayAllOff;
-                this.#refreshGlow();
-                this.#rebuildOverlay();
-            }, { checked: cfg.overlayAllOff });
+            appearM.addSeparator();
 
-            overlayM.addSeparator();
-            overlayM.addItem('Reflection Highlight', () => {
-                cfg.showReflection = !cfg.showReflection;
-                this.#rebuildOverlay();
-            }, { checked: cfg.showReflection });
-            overlayM.addItem('CRT Outer Glow', () => {
-                cfg.showGlow = !cfg.showGlow;
-                this.#geom.valid = false;
-                this.#refreshGlow();
-            }, { checked: cfg.showGlow });
-            overlayM.addItem('CRT Scanlines', () => {
-                cfg.showScanlines = !cfg.showScanlines;
-                this.#rebuildOverlay();
-            }, { checked: cfg.showScanlines });
-            overlayM.addItem('Phosphor Mask', () => {
-                cfg.showPhosphor = !cfg.showPhosphor;
-                this.#rebuildOverlay();
-            }, { checked: cfg.showPhosphor });
-
-            overlayM.addSeparator();
-            overlayM.addSubMenu('Adjust Opacities', (opacityM) => {
-                opacityM.addItem(`Reflection Opacity... (${this.getOpacity('Reflection')})`, () => this.setOpacityTarget('Reflection'));
-                opacityM.addItem(`Glow Opacity... (${this.getOpacity('Glow')})`, () => this.setOpacityTarget('Glow'));
-                opacityM.addItem(`Scanlines Opacity... (${this.getOpacity('Scanlines')})`, () => this.setOpacityTarget('Scanlines'));
-                opacityM.addItem(`Phosphor Opacity... (${this.getOpacity('Phosphor')})`, () => this.setOpacityTarget('Phosphor'));
+            appearM.addSubMenu('Background', (bgM) => {
+                bgM.addItem('Use UI Color', () => { cfg.bgUseUIColor = !cfg.bgUseUIColor; this.#rebuildBackground(); }, { checked: cfg.bgUseUIColor });
+                bgM.addItem('Enable Background Art', () => { cfg.backgroundEnabled = !cfg.backgroundEnabled; this.#rebuildBackground(); }, { checked: cfg.backgroundEnabled });
+                bgM.addItem('Enable Blurred Backdrop', () => { cfg.blurEnabled = !cfg.blurEnabled; this.#rebuildBackground(); }, { checked: cfg.blurEnabled });
+                bgM.addItem('Custom Background Color...', () => {
+                    const c = utils.ColourPicker(window.ID, cfg.customBgColor);
+                    if (c !== -1) {
+                        cfg.customBgColor = (c | 0xFF000000) >>> 0;
+                        this.#rebuildBackground();
+                    }
+                });
+                bgM.addSeparator();
+                bgM.addSubMenu('Blur Radius', (blurM) => {
+                    [20, 60, 100, 140, 180, 220, 240, 254].forEach((rad) => {
+                        blurM.addItem(`Blur Radius: ${rad}`, () => {
+                            cfg.blurRadius = rad;
+                            this.#rebuildBackground();
+                        }, { radio: cfg.blurRadius === rad });
+                    });
+                });
+                bgM.addSubMenu('Darken Backdrop', (darkenM) => {
+                    [0, 10, 20, 30, 40, 50].forEach((pct) => {
+                        darkenM.addItem(`Darken ${pct}%`, () => {
+                            cfg.darkenValue = pct;
+                            this.#rebuildBackground();
+                        }, { radio: cfg.darkenValue === pct });
+                    });
+                });
             });
-        });
 
-        // Border and Padding
-        m.addSubMenu('Border and Padding', (borderM) => {
-            borderM.addItem(`Set Border Size... (${cfg.borderSize}px)`, () => this.setOpacityTarget('Border Size'));
-            borderM.addItem('Change Border Color...', () => {
-                const c = utils.ColourPicker(window.ID, cfg.borderColor);
-                if (c !== -1) {
-                    cfg.borderColor = (c | 0xFF000000) >>> 0;
+            appearM.addSubMenu('Overlays & FX', (overlayM) => {
+                overlayM.addItem('Disable All Overlays', () => {
+                    cfg.overlayAllOff = !cfg.overlayAllOff;
+                    this.#refreshGlow();
                     this.#rebuildOverlay();
-                }
-            });
-            borderM.addSeparator();
-            borderM.addItem(`Set Disc Padding... (${cfg.discPadding}px)`, () => this.setOpacityTarget('Disc Padding'));
-            borderM.addItem(`Set Album Art Padding... (${cfg.albumPadding}px)`, () => this.setOpacityTarget('Album Padding'));
-        });
-
-        // Background
-        m.addSubMenu('Background', (bgM) => {
-            bgM.addItem('Use UI Color', () => { cfg.bgUseUIColor = !cfg.bgUseUIColor; this.#rebuildBackground(); }, { checked: cfg.bgUseUIColor });
-            bgM.addItem('Enable Background Art', () => { cfg.backgroundEnabled = !cfg.backgroundEnabled; this.#rebuildBackground(); }, { checked: cfg.backgroundEnabled });
-            bgM.addItem('Enable Blurred Backdrop', () => { cfg.blurEnabled = !cfg.blurEnabled; this.#rebuildBackground(); }, { checked: cfg.blurEnabled });
-            bgM.addItem('Custom Background Color...', () => {
-                const c = utils.ColourPicker(window.ID, cfg.customBgColor);
-                if (c !== -1) {
-                    cfg.customBgColor = (c | 0xFF000000) >>> 0;
-                    this.#rebuildBackground();
-                }
-            });
-            bgM.addSeparator();
-            bgM.addSubMenu('Blur Radius', (blurM) => {
-                [20, 60, 100, 140, 180, 220, 240, 254].forEach((rad) => {
-                    blurM.addItem(`Blur Radius: ${rad}`, () => {
-                        cfg.blurRadius = rad;
-                        this.#rebuildBackground();
-                    }, { radio: cfg.blurRadius === rad });
+                }, { checked: cfg.overlayAllOff });
+                overlayM.addSeparator();
+                overlayM.addItem('Reflection Highlight', () => {
+                    cfg.showReflection = !cfg.showReflection;
+                    this.#rebuildOverlay();
+                }, { checked: cfg.showReflection });
+                overlayM.addItem('CRT Outer Glow', () => {
+                    cfg.showGlow = !cfg.showGlow;
+                    this.#geom.valid = false;
+                    this.#refreshGlow();
+                }, { checked: cfg.showGlow });
+                overlayM.addItem('CRT Scanlines', () => {
+                    cfg.showScanlines = !cfg.showScanlines;
+                    this.#rebuildOverlay();
+                }, { checked: cfg.showScanlines });
+                overlayM.addItem('Phosphor Mask', () => {
+                    cfg.showPhosphor = !cfg.showPhosphor;
+                    this.#rebuildOverlay();
+                }, { checked: cfg.showPhosphor });
+                overlayM.addSeparator();
+                overlayM.addSubMenu('Adjust Opacities', (opacityM) => {
+                    opacityM.addItem(`Reflection Opacity... (${this.getOpacity('Reflection')})`, () => this.setOpacityTarget('Reflection'));
+                    opacityM.addItem(`Glow Opacity... (${this.getOpacity('Glow')})`, () => this.setOpacityTarget('Glow'));
+                    opacityM.addItem(`Scanlines Opacity... (${this.getOpacity('Scanlines')})`, () => this.setOpacityTarget('Scanlines'));
+                    opacityM.addItem(`Phosphor Opacity... (${this.getOpacity('Phosphor')})`, () => this.setOpacityTarget('Phosphor'));
                 });
             });
-            bgM.addSubMenu('Darken Backdrop', (darkenM) => {
-                [0, 10, 20, 30, 40, 50].forEach((pct) => {
-                    darkenM.addItem(`Darken ${pct}%`, () => {
-                        cfg.darkenValue = pct;
-                        this.#rebuildBackground();
-                    }, { radio: cfg.darkenValue === pct });
+
+            appearM.addSubMenu('Frame / Padding', (frameM) => {
+                frameM.addSubMenu('Bezel / Overlay', (bzM) => {
+                    bzM.addItem('Enable Bezel Frame', () => {
+                        cfg.bezelEnabled = !cfg.bezelEnabled;
+                        if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
+                            cfg.bezelFile = bezelNames[0];
+                        }
+                        this.loadBezel();
+                        this.#rebuildOverlay();
+                    }, { checked: cfg.bezelEnabled });
+
+                    bzM.addSeparator();
+                    const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
+                    const currentBzIdx = (cfg.bezelEnabled && curClean)
+                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
+                        : -1;
+
+                    bzM.addItem('None (No Bezel)', () => {
+                        cfg.bezelEnabled = false;
+                        cfg.bezelFile = '';
+                        this.loadBezel();
+                        this.#rebuildOverlay();
+                    }, { radio: currentBzIdx === -1 });
+
+                    if (bezelNames.length > 0) {
+                        bzM.addSeparator();
+                        bezelNames.forEach((name, bi) => {
+                            bzM.addItem(GdiUtils.escapeMenuLabel(name), () => {
+                                cfg.bezelEnabled = true;
+                                cfg.bezelFile = name;
+                                this.loadBezel();
+                                this.#rebuildOverlay();
+                            }, { radio: currentBzIdx === bi });
+                        });
+                    }
+
+                    bzM.addSeparator();
+                    bzM.addItem('Set Bezel Folder...', () => {
+                        const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
+                        if (f) {
+                            const cleaned = GdiUtils.sanitizePath(f);
+                            const resolved = this.resolveProfileFolder(cleaned);
+                            if (resolved && utils.IsDirectory(resolved)) {
+                                cfg.bezelFolder = cleaned;
+                                this.#cachedBezelImages = null;
+                                this.#cachedBezelFolder = null;
+                                this.loadBezel();
+                                this.#rebuildOverlay();
+                                this.saveAll();
+                            }
+                        }
+                    });
+                    bzM.addItem('Reload Bezel List', () => {
+                        this.#cachedBezelImages = null;
+                        this.#cachedBezelFolder = null;
+                        this.loadBezel();
+                        this.#rebuildOverlay();
+                        this.saveAll();
+                    });
+                });
+
+                frameM.addSubMenu('Border', (borderM) => {
+                    borderM.addItem(`Set Border Size... (${cfg.borderSize}px)`, () => this.setOpacityTarget('Border Size'));
+                    borderM.addItem('Change Border Color...', () => {
+                        const c = utils.ColourPicker(window.ID, cfg.borderColor);
+                        if (c !== -1) {
+                            cfg.borderColor = (c | 0xFF000000) >>> 0;
+                            this.#rebuildOverlay();
+                        }
+                    });
+                });
+
+                frameM.addSubMenu('Padding', (padM) => {
+                    padM.addItem(`Disc Padding... (${cfg.discPadding}px)`,       () => this.setOpacityTarget('Disc Padding'));
+                    padM.addItem(`Album Art Padding... (${cfg.albumPadding}px)`, () => this.setOpacityTarget('Album Padding'));
+                    padM.addSeparator();
+                    padM.addItem(`Left Padding... (${cfg.padLeft}px)`,           () => this.setOpacityTarget('Left Padding'));
+                    padM.addItem(`Right Padding... (${cfg.padRight}px)`,         () => this.setOpacityTarget('Right Padding'));
+                    padM.addItem(`Top Padding... (${cfg.padTop}px)`,             () => this.setOpacityTarget('Top Padding'));
+                    padM.addItem(`Bottom Padding... (${cfg.padBottom}px)`,       () => this.setOpacityTarget('Bottom Padding'));
                 });
             });
         });
 
-        // Custom Artwork Folders
-        m.addSubMenu('Custom Artwork Folders', (customFM) => {
-            customFM.addItem('Add Custom Folder Path...', () => {
+        // 7. Presets
+        m.addSubMenu('Presets', (presetM) => {
+            presetM.addSubMenu('Load', (loadM) => {
+                [1, 2, 3].forEach((i) => {
+                    const hasPreset = Boolean(window.GetProperty(`Disc.Preset${i}`, null));
+                    loadM.addItem(`Preset ${i}${hasPreset ? '' : ' (Empty)'}`, () => this.loadPreset(i), { disabled: !hasPreset });
+                });
+            });
+            presetM.addSubMenu('Save', (saveM) => {
+                [1, 2, 3].forEach((i) => {
+                    saveM.addItem(`Preset ${i}`, () => this.savePreset(i));
+                });
+            });
+        });
+
+        m.addSeparator();
+
+        // 8. Artwork
+        m.addSubMenu('Artwork', (artM) => {
+            artM.addItem('Clear Image Cache & Reload', () => {
+                this.#scanner.clearCaches();
+                this.#discProc.clearNormalizedCache();
+                this.#cachedBezelImages = null;
+                this.#currentCoverPath = '';
+                this.#currentDiscPath = '';
+                this.#currentArtKey = '';
+                this.#isDefault = false;
+                this.loadBezel();
+                if (fb.IsPlaying) this.loadArtworkForTrack(fb.GetNowPlaying(), false);
+                else this.restoreLastAlbum();
+            });
+            artM.addSeparator();
+            artM.addItem('Add Custom Folder Path...', () => {
                 const f = GdiUtils.prompt('Enter folder path for artwork search:', 'Add Custom Artwork Folder', '');
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
@@ -2953,8 +2989,7 @@ class DiscSpinController {
                     }
                 }
             });
-            customFM.addSeparator();
-            customFM.addSubMenu('Folder Match Depth', (depthM) => {
+            artM.addSubMenu('Folder Match Depth', (depthM) => {
                 [1, 2, 3, 4].forEach((d) => {
                     depthM.addItem(`${d} Sub-folder${d > 1 ? 's' : ''} Deep`, () => {
                         cfg.customFolderDepth = d;
@@ -2964,17 +2999,17 @@ class DiscSpinController {
                 });
             });
             if (this.#customFolders.length > 0) {
-                customFM.addSeparator();
+                artM.addSeparator();
                 this.#customFolders.forEach((f, i) => {
                     const shortName = f.length > 45 ? `...${f.substring(f.length - 42)}` : f;
-                    customFM.addItem(`Remove: ${GdiUtils.escapeMenuLabel(shortName)}`, () => {
+                    artM.addItem(`Remove: ${GdiUtils.escapeMenuLabel(shortName)}`, () => {
                         this.#customFolders.splice(i, 1);
                         this.saveAll();
                         reloadCurrentArtwork();
                     });
                 });
-                customFM.addSeparator();
-                customFM.addItem('Clear All Custom Folders', () => {
+                artM.addSeparator();
+                artM.addItem('Clear All Custom Folders', () => {
                     this.#customFolders = [];
                     this.saveAll();
                     reloadCurrentArtwork();
@@ -2982,70 +3017,45 @@ class DiscSpinController {
             }
         });
 
-        // Presets
-        m.addSubMenu('Presets', (presetM) => {
-            presetM.addSubMenu('Load Preset', (loadM) => {
-                [1, 2, 3].forEach((i) => {
-                    const hasPreset = Boolean(window.GetProperty(`Disc.Preset${i}`, null));
-                    loadM.addItem(`Preset ${i}${hasPreset ? '' : ' (Empty)'}`, () => this.loadPreset(i), { disabled: !hasPreset });
-                });
-            });
-            presetM.addSubMenu('Save Preset', (saveM) => {
-                [1, 2, 3].forEach((i) => {
-                    saveM.addItem(`Preset ${i}`, () => this.savePreset(i));
-                });
-            });
-        });
-
-        m.addSeparator();
-        m.addItem('Clear Image Cache & Reload', () => {
-            this.#scanner.clearCaches();
-            this.#discProc.clearNormalizedCache();
-            this.#cachedBezelImages = null;
-            this.#currentCoverPath = '';
-            this.#currentDiscPath = '';
-            this.#currentArtKey = '';
-            this.#isDefault = false;
-            this.loadBezel();
-            if (fb.IsPlaying) this.loadArtworkForTrack(fb.GetNowPlaying(), false);
-            else this.restoreLastAlbum();
-        });
-        m.addItem('Reset Visual Settings to Defaults', () => {
-            this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: DiscSpinController.DEFAULTS });
-            if (!this.config.bezelFolder) this.config.bezelFolder = DiscSpinController.DEFAULTS.bezelFolder;
-            this.#scanner.clearCaches();
-            this.#discProc.clearNormalizedCache();
-            this.#geom.valid = false;
-            if (window.Width > 0 && window.Height > 0) this.#updateGeometry(window.Width, window.Height);
-            this.autoDetectMask(this.#currentDiscPath);
-            this.updateDiscArtwork();
-            this.#rebuildBackground();
-            this.loadBezel();
-            this.#rebuildOverlay();
-            this.startSpinTimer();
-        });
-        m.addItem('Factory Reset (All Settings & Folders)...', () => {
-            const confirm = GdiUtils.prompt('Type YES to reset all settings, custom folders and paths to factory defaults:', 'Confirm Factory Reset', '');
-            if (confirm?.toUpperCase() === 'YES') {
-                this.#customFolders = [];
-                for (let p = 1; p <= 3; p++) window.SetProperty(`Disc.Preset${p}`, null);
-                this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: DiscSpinController.DEFAULTS });
+        // 9. Maintenance
+        m.addSubMenu('Maintenance', (maintM) => {
+            maintM.addItem('Reset Visual Settings to Defaults', () => {
+                this.config = SettingsSchema.reset(this.config, { includeResetAll: false, defaults: DiscSpinController.DEFAULTS });
+                if (!this.config.bezelFolder) this.config.bezelFolder = DiscSpinController.DEFAULTS.bezelFolder;
                 this.#scanner.clearCaches();
                 this.#discProc.clearNormalizedCache();
-                this.#cachedBezelImages = null;
-                this.#cachedBezelFolder = null;
-                this.#isDefault = false;
-                this.saveAll();
-                this.loadBezel();
                 this.#geom.valid = false;
                 if (window.Width > 0 && window.Height > 0) this.#updateGeometry(window.Width, window.Height);
                 this.autoDetectMask(this.#currentDiscPath);
                 this.updateDiscArtwork();
                 this.#rebuildBackground();
+                this.loadBezel();
                 this.#rebuildOverlay();
                 this.startSpinTimer();
-                window.Repaint();
-            }
+            });
+            maintM.addItem('Factory Reset (All Settings & Folders)...', () => {
+                const confirm = GdiUtils.prompt('Type YES to reset all settings, custom folders and paths to factory defaults:', 'Confirm Factory Reset', '');
+                if (confirm?.toUpperCase() === 'YES') {
+                    this.#customFolders = [];
+                    for (let p = 1; p <= 3; p++) window.SetProperty(`Disc.Preset${p}`, null);
+                    this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: DiscSpinController.DEFAULTS });
+                    this.#scanner.clearCaches();
+                    this.#discProc.clearNormalizedCache();
+                    this.#cachedBezelImages = null;
+                    this.#cachedBezelFolder = null;
+                    this.#isDefault = false;
+                    this.saveAll();
+                    this.loadBezel();
+                    this.#geom.valid = false;
+                    if (window.Width > 0 && window.Height > 0) this.#updateGeometry(window.Width, window.Height);
+                    this.autoDetectMask(this.#currentDiscPath);
+                    this.updateDiscArtwork();
+                    this.#rebuildBackground();
+                    this.#rebuildOverlay();
+                    this.startSpinTimer();
+                    window.Repaint();
+                }
+            });
         });
 
         const selected = m.track(x, y);
@@ -3056,34 +3066,7 @@ class DiscSpinController {
         window.Repaint();
         return true;
     }
-
-    dispose() {
-        this.saveAll();
-        this.#lifecycle = DiscSpinController.LIFECYCLE.SHUTDOWN;
-        this.#artSearchToken++;
-        this.#bezelLoadToken++;
-        this.#imgLoader.clear();
-        this.stopSpinTimer();
-
-        if (this.#saveTimeout)        window.ClearTimeout(this.#saveTimeout);
-        if (this.#bezelNotifyTimeout) window.ClearTimeout(this.#bezelNotifyTimeout);
-        if (this.#pendingSearchTimer) window.ClearTimeout(this.#pendingSearchTimer);
-
-        // Explicit nullification ensures internal handles are released cleanly
-        if (this.#discImg)       { try { this.#discImg.Dispose(); }       catch {} this.#discImg = null; }
-        if (this.#scaledDiscBmp) { try { this.#scaledDiscBmp.Dispose(); } catch {} this.#scaledDiscBmp = null; }
-        if (this.#discImgSource) { try { this.#discImgSource.Dispose(); } catch {} this.#discImgSource = null; }
-        if (this.#coverImg)      { try { this.#coverImg.Dispose(); }      catch {} this.#coverImg = null; }
-        if (this.#bezelBmp)      { try { this.#bezelBmp.Dispose(); }      catch {} this.#bezelBmp = null; }
-        if (this.#hudFont?.Dispose) { try { this.#hudFont.Dispose(); } catch {} }
-        this.#hudFont = null;
-
-        this.#backdrop.dispose();
-        this.#discProc.dispose();
-        this.#scanner.clearCaches();
-    }
 }
-
 // ============================================================================================
 // 6. SMP GLOBAL CALLBACK DISPATCH
 // ============================================================================================
