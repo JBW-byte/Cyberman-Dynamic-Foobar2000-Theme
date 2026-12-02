@@ -1,6 +1,6 @@
 ﻿'use strict';
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Disc Spin V6.0 =======- \\
+		     // -======= SMP 64bit Disc Spin V6.1 =======- \\
 		    // -====== Spins Disc + Artwork + Cover ======- \\
 
     // ===================*** Foobar2000 64bit ***================== \\
@@ -19,7 +19,7 @@
 
 window.DefineScript('SMP 64bit Disc Spin', { 
     author: 'L.E.D.', 
-    version: '6.0',
+    version: '6.1',
     features: { grab_focus: true } 
 });
 
@@ -3066,7 +3066,34 @@ class DiscSpinController {
         window.Repaint();
         return true;
     }
+
+
+dispose() {
+        this.saveAll();
+        this.#lifecycle = DiscSpinController.LIFECYCLE.SHUTDOWN;
+        this.#artSearchToken++;
+        this.#bezelLoadToken++;
+        this.#imgLoader.clear();
+        this.stopSpinTimer();
+
+        if (this.#saveTimeout)        window.ClearTimeout(this.#saveTimeout);
+        if (this.#bezelNotifyTimeout) window.ClearTimeout(this.#bezelNotifyTimeout);
+        if (this.#pendingSearchTimer) window.ClearTimeout(this.#pendingSearchTimer);
+
+        if (this.#discImg)       { try { this.#discImg.Dispose(); }       catch {} this.#discImg = null; }
+        if (this.#scaledDiscBmp) { try { this.#scaledDiscBmp.Dispose(); } catch {} this.#scaledDiscBmp = null; }
+        if (this.#discImgSource) { try { this.#discImgSource.Dispose(); } catch {} this.#discImgSource = null; }
+        if (this.#coverImg)      { try { this.#coverImg.Dispose(); }      catch {} this.#coverImg = null; }
+        if (this.#bezelBmp)      { try { this.#bezelBmp.Dispose(); }      catch {} this.#bezelBmp = null; }
+        if (this.#hudFont?.Dispose) { try { this.#hudFont.Dispose(); } catch {} }
+        this.#hudFont = null;
+
+        this.#backdrop.dispose();
+        this.#discProc.dispose();
+        this.#scanner.clearCaches();
+    }
 }
+
 // ============================================================================================
 // 6. SMP GLOBAL CALLBACK DISPATCH
 // ============================================================================================
@@ -3172,7 +3199,9 @@ function on_key_down(vkey) {
 }
 
 function on_script_unload() {
-    app.dispose();
+    if (app && typeof app.dispose === 'function') {
+        app.dispose();
+    }
 }
 
 // Initialize Controller
