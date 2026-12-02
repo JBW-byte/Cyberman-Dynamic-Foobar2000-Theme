@@ -39,13 +39,13 @@ For portable mode the files go in Foobar2000\Profile\Skins<br> For non portable 
 
 # Components
 
-Folder paths default to Profile folder, not full paths, 29 Nov. Added visual slider for all border and padding options 28 Nov 2026. Major rewrite 28 Sep 2026, Bezel and Overlay options.
+Menu update and fixs 02 Dec. Folder paths default to Profile folder, not full paths, 29 Nov. Added visual slider for all border and padding options 28 Nov 2026. Major rewrite 28 Sep 2026, Bezel and Overlay options.
 
 <details>
-<summary><strong>DiscSpin</strong> — Updated 29 Nov 2026 v5.9</summary>
+<summary><strong>DiscSpin</strong> — Updated 02 Dec 2026 v6.0</summary>
 
 ### Update Overview
-Mask and extra artwork not needed now, in engine mask and disc, JSplitter D2D support, GDI+/D2D toggle(may be buggy). v5.7
+Mask and extra artwork not needed now, in engine mask and disc. v5.8
 
 ### Features
 
@@ -73,7 +73,7 @@ Mask and extra artwork not needed now, in engine mask and disc, JSplitter D2D su
 
 
 <details>
-<summary><strong>VolumeKnob</strong> — Updated 01 Dec 2026 v5.2</summary>
+<summary><strong>VolumeKnob</strong> — Updated 02 Dec 2026 v5.3</summary>
 
 ### Update Overview
 Fixed lit marks. Custom Themes and json save, Major update to themes. Added theme changer/sync button for lcd timerpro and peakmeter, also functions as a play indicator.
@@ -107,7 +107,7 @@ Place your custom images in the scripts/VolumeKnob folder.
 </details>
 
 <details>
-<summary><strong>PanelArt</strong> — Updated 29 Nov 2026 v5.2</summary>
+<summary><strong>PanelArt</strong> — Updated 02 Dec 2026 v5.3</summary>
 
 ### Update Overview
 Major Rewrite. Bezel and Overlay support. bug fix
@@ -139,7 +139,7 @@ Major Rewrite. Bezel and Overlay support. bug fix
 </details>
 
 <details>
-<summary><strong>LCD TimerPro</strong> — Updated 29 Nov 2026 v2.9</summary>
+<summary><strong>LCD TimerPro</strong> — Updated 02 Dec 2026 v3.0</summary>
 
 ### Update Overview
 Majot ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix
@@ -169,7 +169,7 @@ Majot ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix
 </details>
 
 <details>
-<summary><strong>LCD Peakmeter</strong> — Updated 29 Nov 2026 V2.8</summary>
+<summary><strong>LCD Peakmeter</strong> — Updated 02 Dec 2026 V2.9</summary>
 
 ### Key Features
 * **Dual Operation Modes:** Seamlessly toggles between Stereo Peak/RMS Metering and a 10–120 band Logarithmic FFT Spectrum Analyzer.
@@ -191,7 +191,7 @@ Using SMP to do this causes the memory to grow and shrink a little, its not a bu
 </details>
 
 <details>
-<summary><strong>The Play Buttons</strong> — Updated 29 Nov 2026 V2.8</summary>
+<summary><strong>The Play Buttons</strong> — Updated 02 Dec 2026 V2.9</summary>
 
 bug fix's
 
