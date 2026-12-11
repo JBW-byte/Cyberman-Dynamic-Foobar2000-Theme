@@ -44,10 +44,10 @@ For portable mode the files go in Foobar2000\Profile\Skins<br> For non portable 
 Menu update and fixs 02 Dec. Folder paths default to Profile folder, not full paths, 29 Nov. Added visual slider for all border and padding options 28 Nov 2026. Major rewrite 28 Sep 2026, Bezel and Overlay options.
 
 <details>
-<summary><strong>DiscSpin</strong> — Updated 02 Dec 2026 v6.1</summary>
+<summary><strong>DiscSpin</strong> — Updated 11 Dec 2026 v6.2</summary>
 
 ### Update Overview
-Mask and extra artwork not needed now, in engine mask and disc. v6.1
+Procedural Bezels, CRT ModeMask. extra artwork not needed now, in engine mask and disc. v6.2
 
 ### Features
 
@@ -70,12 +70,15 @@ Mask and extra artwork not needed now, in engine mask and disc. v6.1
 | **Right Click** | Open Context Menu |
 | **Ctrl + Up / Down** | Cycle Bezel / Glass Overlays |
 | **Esc / Left Click Up**| Dismiss HUD Slider |
+| **Ctrl + Shift + Up / Down**| Procedural Bezel|
+| **Ctrl + Shift + Left / Right**| Procedural Bezel Colour|
+| **Ctrl + Shift + C**| CRT Mode on/off|
 
 </details>
 
 
 <details>
-<summary><strong>VolumeKnob</strong> — Updated 02 Dec 2026 v5.3</summary>
+<summary><strong>VolumeKnob</strong> — Updated 11 Dec 2026 v5.4</summary>
 
 ### Update Overview
 Fixed lit marks. Custom Themes and json save, Major update to themes. Added theme changer/sync button for lcd timerpro and peakmeter, also functions as a play indicator.
@@ -109,10 +112,10 @@ Place your custom images in the scripts/VolumeKnob folder.
 </details>
 
 <details>
-<summary><strong>PanelArt</strong> — Updated 02 Dec 2026 v5.3</summary>
+<summary><strong>PanelArt</strong> — Updated 11 Dec 2026 v5.4</summary>
 
 ### Update Overview
-Major Rewrite. Bezel and Overlay support. bug fix
+Procedural Bezels, CRT ModeMask. Major Rewrite. Bezel and Overlay support. bug fix
 
 ### Features
 
@@ -124,6 +127,8 @@ Major Rewrite. Bezel and Overlay support. bug fix
 | Slideshow | Optional slideshow from image folder |
 | Random Image | Double-click for random background |
 | Customization | Multiple settings via right-click menu |
+
+
 
 **Note:** custom images folder for random images, or make a folder in skins called "images" and place in there. Album art required for best results.
 
@@ -138,13 +143,17 @@ Major Rewrite. Bezel and Overlay support. bug fix
 | **Ctrl + Up / Down** | Cycle Bezel / Screen Frames |
 | **Esc** | Dismiss Active HUD Slider |
 
+| **Ctrl + Shift + Up / Down**| Procedural Bezel|
+| **Ctrl + Shift + Left / Right**| Procedural Bezel Colour|
+| **Ctrl + Shift + C**| CRT Mode on/off|
+
 </details>
 
 <details>
-<summary><strong>LCD TimerPro</strong> — Updated 02 Dec 2026 v3.0</summary>
+<summary><strong>LCD TimerPro</strong> — Updated 11 Dec 2026 v3.1</summary>
 
 ### Update Overview
-Majot ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix
+Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
 
 ### Features
 
@@ -168,10 +177,17 @@ Majot ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix
 | **Ctrl + Up / Down** | Cycle Bezel Frames |
 | **Esc** | Exit Calibration HUD |
 
+| **Ctrl + Shift + Up / Down**| Procedural Bezel|
+| **Ctrl + Shift + Left / Right**| Procedural Bezel Colour|
+| **Ctrl + Shift + C**| CRT Mode on/off|
+
 </details>
 
 <details>
-<summary><strong>LCD Peakmeter</strong> — Updated 02 Dec 2026 V2.9</summary>
+<summary><strong>LCD Peakmeter</strong> — Updated 11 Dec 2026 V3.0</summary>
+
+### Update Overview
+Procedural Bezels, CRT Mode. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
 
 ### Key Features
 * **Dual Operation Modes:** Seamlessly toggles between Stereo Peak/RMS Metering and a 10–120 band Logarithmic FFT Spectrum Analyzer.
@@ -190,10 +206,13 @@ Using SMP to do this causes the memory to grow and shrink a little, its not a bu
 | **Right Click** | Open Full Configuration Menu |
 | **Ctrl + Up / Down** | Cycle Bezel Frames |
 | **Ctrl + Left / Right** | Cycle Meter Segment / Flat Styles |
+| **Ctrl + Shift + Up / Down**| Procedural Bezel|
+| **Ctrl + Shift + Left / Right**| Procedural Bezel Colour|
+| **Ctrl + Shift + C**| CRT Mode on/off|
 </details>
 
 <details>
-<summary><strong>The Play Buttons</strong> — Updated 02 Dec 2026 V2.9</summary>
+<summary><strong>The Play Buttons</strong> — Updated 11 Dec 2026 V3.0</summary>
 
 bug fix's
 
