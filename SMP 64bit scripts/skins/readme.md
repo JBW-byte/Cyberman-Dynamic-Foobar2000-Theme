@@ -41,7 +41,7 @@ For portable mode the files go in Foobar2000\Profile\Skins<br> For non portable 
 
 # Components
 
-Menu update and fixs 02 Dec. Folder paths default to Profile folder, not full paths, 29 Nov. Added visual slider for all border and padding options 28 Nov 2026. Major rewrite 28 Sep 2026, Bezel and Overlay options.
+Procedural bezels and CRT Mode, bug fix's 11 Dec. Menu update and fixs 02 Dec. Folder paths default to Profile folder, not full paths, 29 Nov. Added visual slider for all border and padding options 28 Nov 2026. Major rewrite 28 Sep 2026, Bezel and Overlay options.
 
 <details>
 <summary><strong>DiscSpin</strong> — Updated 11 Dec 2026 v6.2</summary>
