@@ -1,7 +1,7 @@
 'use strict';
 
 		  // ======= AUTHOR L.E.D. (AI-assisted) ========\\
-		 // ========  SMP 64bit Volume Knob V5.3  ========\\
+		 // ========  SMP 64bit Volume Knob V5.4  ========\\
 		// ======= Custom Theme Creator + JSON I/O ========\\
 
  // ===================*** Foobar2000 64bit ***================== \\
@@ -17,27 +17,43 @@
 
 window.DefineScript('Volume Knob', { 
     author: 'L.E.D.', 
-    version: '5.3',
+    version: '5.4',
     features: { grab_focus: true } 
 });
 
 if ('DrawMode' in window) window.DrawMode = 0; // 0 = GDI+, 1 = Direct2D
-window.DlgCode = 0x0004; // DLGC_WANTALLKEYS: Preserves Ctrl/Shift + Arrow key capture
+if ('DlgCode'  in window) window.DlgCode  = 0x0004; // DLGC_WANTALLKEYS: Preserves Ctrl/Shift + Arrow key capture
 
 // ============================================================================================
 // 1. HELPERS, MATH, MENU BUILDER & GDI UTILITIES
 // ============================================================================================
 class GdiUtils {
+    static #dpiScale = (typeof window.DPI === 'number' && window.DPI > 0) ? window.DPI / 96 : 1;
+
+    static get dpiScale() {
+        return this.#dpiScale;
+    }
+
+    static scale(size) {
+        return Math.round(size * this.#dpiScale);
+    }
+
     static clamp(val, min, max) {
         const n = Number(val);
         return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : min;
     }
 
+    static RGB(r, g, b) {
+        return (0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)) >>> 0;
+    }
+
+    static RGBA(r, g, b, a) {
+        const clampedA = (a < 0 ? 0 : a > 255 ? 255 : a) & 0xFF;
+        return ((clampedA << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)) >>> 0;
+    }
+
     static colour(r, g, b) {
-        const cr = r < 0 ? 0 : r > 255 ? 255 : r | 0;
-        const cg = g < 0 ? 0 : g > 255 ? 255 : g | 0;
-        const cb = b < 0 ? 0 : b > 255 ? 255 : b | 0;
-        return ((255 << 24) | (cr << 16) | (cg << 8) | cb) >>> 0;
+        return this.RGB(r, g, b);
     }
 
     static setAlpha(col, a) {
@@ -49,9 +65,11 @@ class GdiUtils {
         return [(col >>> 16) & 0xFF, (col >>> 8) & 0xFF, col & 0xFF];
     }
 
-    static scale(size) {
-        const sysDpi = (typeof window.DPI === 'number' && window.DPI > 0) ? window.DPI : 96;
-        return Math.round(size * (sysDpi / 96));
+    static blendWithWhite(col, ratio) {
+        const r = Math.floor(((col >>> 16) & 255) + (255 - ((col >>> 16) & 255)) * ratio);
+        const g = Math.floor(((col >>> 8) & 255) + (255 - ((col >>> 8) & 255)) * ratio);
+        const b = Math.floor((col & 255) + (255 - (col & 255)) * ratio);
+        return this.RGB(r, g, b);
     }
 
     static sanitizePath(str) {
@@ -86,6 +104,52 @@ class GdiUtils {
             return (res === null || res === undefined) ? null : res;
         } catch {
             return null;
+        }
+    }
+
+    static to2DPoints(pts) {
+        if (!Array.isArray(pts) || pts.length === 0) return [];
+        if (Array.isArray(pts[0])) return pts;
+        const res = [];
+        for (let i = 0; i < pts.length - 1; i += 2) {
+            res.push([pts[i], pts[i + 1]]);
+        }
+        return res;
+    }
+
+    static toFlatPoints(pts) {
+        if (!Array.isArray(pts) || pts.length === 0) return [];
+        if (!Array.isArray(pts[0])) return pts;
+        const res = [];
+        for (let i = 0; i < pts.length; i++) {
+            res.push(pts[i][0], pts[i][1]);
+        }
+        return res;
+    }
+
+    static fillPolygon(g, color, fillMode, pts) {
+        if (!g || !pts?.length) return;
+        const flat = Array.isArray(pts[0]) ? this.toFlatPoints(pts) : pts;
+        try {
+            g.FillPolygon(color, fillMode, flat);
+        } catch {
+            try {
+                const pts2D = Array.isArray(pts[0]) ? pts : this.to2DPoints(pts);
+                g.FillPolygon(color, fillMode, pts2D);
+            } catch {}
+        }
+    }
+
+    static drawPolygon(g, color, lineWidth, pts) {
+        if (!g || !pts?.length) return;
+        const flat = Array.isArray(pts[0]) ? this.toFlatPoints(pts) : pts;
+        try {
+            g.DrawPolygon(color, lineWidth, flat);
+        } catch {
+            try {
+                const pts2D = Array.isArray(pts[0]) ? pts : this.to2DPoints(pts);
+                g.DrawPolygon(color, lineWidth, pts2D);
+            } catch {}
         }
     }
 }
@@ -222,26 +286,26 @@ class VolumeConstants {
 
     // Shared LCD 20-Theme Table matching Peak Meter and TimerPro
     static LCD_THEMES = [
-        { name: 'Classic Green',   color: GdiUtils.colour(30, 180, 30) },
-        { name: 'Retro Amber',     color: GdiUtils.colour(190, 110, 0) },
-        { name: 'Cyber Blue',      color: GdiUtils.colour(0, 130, 200) },
-        { name: 'Cool Blue',       color: GdiUtils.colour(100, 180, 215) },
-        { name: 'Deep Red',        color: GdiUtils.colour(170, 15, 15) },
-        { name: 'Steel Grey',      color: GdiUtils.colour(160, 160, 160) },
-        { name: 'Night Purple',    color: GdiUtils.colour(120, 60, 180) },
-        { name: 'Dim White',       color: GdiUtils.colour(180, 180, 180) },
-        { name: 'Pioneer Amber',   color: GdiUtils.colour(255, 178, 45) },
-        { name: 'Technics Green',  color: GdiUtils.colour(80, 248, 128) },
-        { name: 'Sony ES Blue',    color: GdiUtils.colour(68, 180, 255) },
-        { name: 'Yamaha Ice',      color: GdiUtils.colour(96, 242, 234) },
-        { name: 'Kenwood Red',     color: GdiUtils.colour(255, 79, 57) },
-        { name: 'Sansui Lime',     color: GdiUtils.colour(196, 244, 52) },
-        { name: 'Marantz Blue',    color: GdiUtils.colour(88, 126, 255) },
-        { name: 'Akai Orange',     color: GdiUtils.colour(255, 130, 28) },
-        { name: 'Sharp Aqua',      color: GdiUtils.colour(20, 239, 229) },
-        { name: 'Aiwa VFD',        color: GdiUtils.colour(52, 222, 183) },
-        { name: 'Nakamichi Gold',  color: GdiUtils.colour(247, 193, 67) },
-        { name: 'JVC Violet',      color: GdiUtils.colour(210, 102, 255) }
+        { name: 'Classic Green',   color: GdiUtils.RGB(30, 180, 30) },
+        { name: 'Retro Amber',     color: GdiUtils.RGB(190, 110, 0) },
+        { name: 'Cyber Blue',      color: GdiUtils.RGB(0, 130, 200) },
+        { name: 'Cool Blue',       color: GdiUtils.RGB(100, 180, 215) },
+        { name: 'Deep Red',        color: GdiUtils.RGB(170, 15, 15) },
+        { name: 'Steel Grey',      color: GdiUtils.RGB(160, 160, 160) },
+        { name: 'Night Purple',    color: GdiUtils.RGB(120, 60, 180) },
+        { name: 'Dim White',       color: GdiUtils.RGB(180, 180, 180) },
+        { name: 'Pioneer Amber',   color: GdiUtils.RGB(255, 178, 45) },
+        { name: 'Technics Green',  color: GdiUtils.RGB(80, 248, 128) },
+        { name: 'Sony ES Blue',    color: GdiUtils.RGB(68, 180, 255) },
+        { name: 'Yamaha Ice',      color: GdiUtils.RGB(96, 242, 234) },
+        { name: 'Kenwood Red',     color: GdiUtils.RGB(255, 79, 57) },
+        { name: 'Sansui Lime',     color: GdiUtils.RGB(196, 244, 52) },
+        { name: 'Marantz Blue',    color: GdiUtils.RGB(88, 126, 255) },
+        { name: 'Akai Orange',     color: GdiUtils.RGB(255, 130, 28) },
+        { name: 'Sharp Aqua',      color: GdiUtils.RGB(20, 239, 229) },
+        { name: 'Aiwa VFD',        color: GdiUtils.RGB(52, 222, 183) },
+        { name: 'Nakamichi Gold',  color: GdiUtils.RGB(247, 193, 67) },
+        { name: 'JVC Violet',      color: GdiUtils.RGB(210, 102, 255) }
     ];
 }
 
@@ -398,11 +462,11 @@ class ThemeManager {
     
     draftTheme = { 
         name: 'Custom', 
-        bg: GdiUtils.colour(32, 32, 32), 
-        knob: GdiUtils.colour(80, 80, 80), 
-        inner: GdiUtils.colour(50, 50, 50), 
-        tick: GdiUtils.colour(160, 160, 160), 
-        marker: GdiUtils.colour(255, 180, 180) 
+        bg: GdiUtils.RGB(32, 32, 32), 
+        knob: GdiUtils.RGB(80, 80, 80), 
+        inner: GdiUtils.RGB(50, 50, 50), 
+        tick: GdiUtils.RGB(160, 160, 160), 
+        marker: GdiUtils.RGB(255, 180, 180) 
     };
     draftBaseTheme = null;
 
@@ -447,7 +511,13 @@ class ThemeManager {
             if (raw) {
                 const parsed = JSON.parse(raw);
                 if (parsed && typeof parsed === 'object') {
-                    Object.assign(this.draftTheme, parsed);
+                    if (typeof parsed.name === 'string' && parsed.name.trim()) {
+                        this.draftTheme.name = parsed.name.trim();
+                    }
+                    for (const k of ['bg', 'knob', 'inner', 'tick', 'marker']) {
+                        const n = Number(parsed[k]);
+                        if (Number.isFinite(n)) this.draftTheme[k] = (0xFF000000 | n) >>> 0;
+                    }
                 }
             }
         } catch {}
@@ -481,7 +551,7 @@ class ThemeManager {
 
     makeTheme(name, bg, knob, inner, tick, marker, settings = null) {
         const pack = (v) => Array.isArray(v) 
-            ? GdiUtils.colour(GdiUtils.clamp(Number(v[0])||0, 0, 255), GdiUtils.clamp(Number(v[1])||0, 0, 255), GdiUtils.clamp(Number(v[2])||0, 0, 255))
+            ? GdiUtils.RGB(GdiUtils.clamp(Number(v[0])||0, 0, 255), GdiUtils.clamp(Number(v[1])||0, 0, 255), GdiUtils.clamp(Number(v[2])||0, 0, 255))
             : (Number(v) >>> 0);
 
         return { 
@@ -615,8 +685,13 @@ class ThemeManager {
             this.seedDraftFromTheme(this.#themeMap.get('Custom'));
         }
 
+        const ok = ((added + updated > 0) || settingsCount > 0);
+        if (!ok && errors.length === 0) {
+            errors.push('No custom themes or settings found (built-in themes cannot be overwritten).');
+        }
+
         return { 
-            ok: ((added + updated > 0) || settingsCount > 0), 
+            ok, 
             count: added + updated, 
             settingsCount, 
             error: errors.length ? errors.join('\n') : null, 
@@ -682,11 +757,11 @@ class ThemeManager {
 }
 
 // ============================================================================================
-// 5. PROPERTY MANAGER
+// 5. PROPERTY SCHEMA & DIAL PRESETS
 // ============================================================================================
 class SettingsSchema {
     static FIELDS = [
-        { key: 'theme',             prop: 'VolumeKnob.ThemeName',          type: 'str',   def: 'Classic Gray', group: 'core' },
+        { key: 'theme',             prop: 'VolumeKnob.ThemeName',          type: 'str',   def: 'Studio Console 1707', group: 'core' },
         { key: 'customThemeFile',   prop: 'VolumeKnob.ThemeFilePath',      type: 'path',  def: VolumeConstants.DEFAULT_THEME_FILE, group: 'core', resetAll: true },
         { key: 'currentLcdTheme',   prop: 'VolumeKnob.CurrentLcdTheme',    type: 'str',   def: 'Pioneer Amber', group: 'core', exportable: true, resetAll: true },
 
@@ -702,8 +777,8 @@ class SettingsSchema {
         { key: 'showDropShadow',    prop: 'VolumeKnob.ShowDropShadow',     type: 'bool',  def: true,  group: 'style' },
         { key: 'showOuterRing',     prop: 'VolumeKnob.ShowOuterRing',      type: 'bool',  def: true,  group: 'style' },
         { key: 'showTicks',         prop: 'VolumeKnob.ShowTicks',          type: 'bool',  def: true,  group: 'style' },
-        { key: 'tickStyle',         prop: 'VolumeKnob.TickStyle',          type: 'int',   def: 1,     min: 0, max: 7, group: 'style' },
-        { key: 'majorTickInterval', prop: 'VolumeKnob.MajorTickInterval',  type: 'int',   def: VolumeConstants.MAJOR_INTERVAL.QUARTERS, min: 0, max: 3, group: 'style' },
+        { key: 'tickStyle',         prop: 'VolumeKnob.TickStyle',          type: 'int',   def: 6,     min: 0, max: 7, group: 'style' },
+        { key: 'majorTickInterval', prop: 'VolumeKnob.MajorTickInterval',  type: 'int',   def: VolumeConstants.MAJOR_INTERVAL.MIN_MID_MAX, min: 0, max: 3, group: 'style' },
         { key: 'tickMargin',        prop: 'VolumeKnob.TickMargin',         type: 'int',   def: 0,     min: 0, max: 30, group: 'style' },
         { key: 'tickSizeBonus',     prop: 'VolumeKnob.TickSizeBonus',      type: 'int',   def: 0,     min: 0, max: 100, group: 'style' },
         { key: 'showDialMarker',    prop: 'VolumeKnob.ShowDialMarker',     type: 'bool',  def: true,  group: 'style' },
@@ -714,7 +789,7 @@ class SettingsSchema {
         { key: 'levelArc',          prop: 'VolumeKnob.LevelArc',           type: 'bool',  def: false, group: 'style' },
         { key: 'litTicks',          prop: 'VolumeKnob.LitTicks',           type: 'bool',  def: false, group: 'style' },
         { key: 'glowSource',        prop: 'VolumeKnob.GlowSource',         type: 'enum',  def: 'theme', values: ['theme', 'lcd', 'custom'], group: 'style' },
-        { key: 'customGlowColor',   prop: 'VolumeKnob.CustomGlowColor',    type: 'color', def: GdiUtils.colour(255, 180, 180), group: 'style' },
+        { key: 'customGlowColor',   prop: 'VolumeKnob.CustomGlowColor',    type: 'color', def: GdiUtils.RGB(255, 180, 180), group: 'style' },
 
         { key: 'syncLcdTheme',      prop: 'VolumeKnob.SyncLcdTheme',       type: 'bool',  def: true,  group: 'panel' },
         { key: 'showLcdSyncBtn',    prop: 'VolumeKnob.ShowLcdSyncBtn',     type: 'bool',  def: true,  group: 'panel' },
@@ -748,7 +823,7 @@ class SettingsSchema {
             case 'color': {
                 if (raw === null || raw === '' || typeof raw === 'boolean') return f.def;
                 if (Array.isArray(raw) && raw.length >= 3) {
-                    return GdiUtils.colour(
+                    return GdiUtils.RGB(
                         GdiUtils.clamp(Number(raw[0]) || 0, 0, 255), 
                         GdiUtils.clamp(Number(raw[1]) || 0, 0, 255), 
                         GdiUtils.clamp(Number(raw[2]) || 0, 0, 255)
@@ -842,6 +917,9 @@ class DialPresets {
     }
 }
 
+// ============================================================================================
+// 6. PROPERTY MANAGER
+// ============================================================================================
 class PropertyManager {
     #saveTimer = null;
     #isBatching = false;
@@ -996,7 +1074,7 @@ class PropertyManager {
 }
 
 // ============================================================================================
-// 6. HIGH-RES BACKGROUND RENDERER
+// 7. HIGH-RES BACKGROUND RENDERER
 // ============================================================================================
 class BackgroundRenderer {
     #bitmap = null;
@@ -1005,7 +1083,6 @@ class BackgroundRenderer {
     #satinTile = null;
     #carbonTiles = new Map();
 
-    // Twill weave tile for the Carbon Fibre dial (cell = strand width in px)
     getCarbonTile(cell) {
         const c = Math.max(3, cell | 0);
         const hit = this.#carbonTiles.get(c);
@@ -1016,15 +1093,15 @@ class BackgroundRenderer {
             img = gdi.CreateImage(n, n);
             const g = img.GetGraphics();
             try {
-                g.FillSolidRect(0, 0, n, n, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 0));
+                g.FillSolidRect(0, 0, n, n, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 0));
                 for (let y = 0; y < n; y++) {
                     for (let x = 0; x < n; x++) {
                         const warp = ((x < c) === (y < c));
                         const u = warp ? (x % c) : (y % c);
                         const v = Math.sin(((u + 0.5) / c) * Math.PI);
                         const hi = Math.round(v * 46), lo = Math.round((1 - v) * 70);
-                        if (lo > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), lo));
-                        if (hi > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), hi));
+                        if (lo > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), lo));
+                        if (hi > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), hi));
                     }
                 }
             } finally {
@@ -1046,7 +1123,7 @@ class BackgroundRenderer {
             img = gdi.CreateImage(size, size);
             const g = img.GetGraphics();
             try {
-                g.FillSolidRect(0, 0, size, size, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 0));
+                g.FillSolidRect(0, 0, size, size, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 0));
                 let seed = 777111;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
@@ -1055,7 +1132,7 @@ class BackgroundRenderer {
                     const y = Math.floor(rnd() * size);
                     const isLight = rnd() > 0.48;
                     const a = Math.floor(rnd() * 7) + 2;
-                    g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(isLight ? GdiUtils.colour(255, 255, 255) : GdiUtils.colour(0, 0, 0), a));
+                    g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(isLight ? GdiUtils.RGB(255, 255, 255) : GdiUtils.RGB(0, 0, 0), a));
                 }
             } finally {
                 img.ReleaseGraphics(g);
@@ -1076,7 +1153,7 @@ class BackgroundRenderer {
             img = gdi.CreateImage(size, size);
             const g = img.GetGraphics();
             try {
-                g.FillSolidRect(0, 0, size, size, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 0));
+                g.FillSolidRect(0, 0, size, size, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 0));
                 let seed = 889911;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
@@ -1084,9 +1161,9 @@ class BackgroundRenderer {
                     for (let x = 0; x < size; x++) {
                         const n = (rnd() + rnd() - 1.0);
                         if (n > 0.04) {
-                            g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), Math.round(n * 16)));
+                            g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), Math.round(n * 16)));
                         } else if (n < -0.04) {
-                            g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), Math.round(-n * 18)));
+                            g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), Math.round(-n * 18)));
                         }
                     }
                 }
@@ -1134,7 +1211,7 @@ class BackgroundRenderer {
                     for (let y = 0; y < h; y++) {
                         const isLight = rnd() > 0.50;
                         const a = Math.floor(rnd() * 5) + 1;
-                        g.FillSolidRect(0, y, w, 1, GdiUtils.setAlpha(isLight ? GdiUtils.colour(255, 255, 255) : GdiUtils.colour(0, 0, 0), a));
+                        g.FillSolidRect(0, y, w, 1, GdiUtils.setAlpha(isLight ? GdiUtils.RGB(255, 255, 255) : GdiUtils.RGB(0, 0, 0), a));
                     }
                     const scratchCount = Math.max(160, Math.floor(h * 2.8));
                     for (let i = 0; i < scratchCount; i++) {
@@ -1145,7 +1222,7 @@ class BackgroundRenderer {
                         if (drawW <= 0) continue;
                         const isLight = rnd() > 0.47;
                         const a = Math.floor(rnd() * 6) + 2;
-                        g.FillSolidRect(startX, y, drawW, 1, GdiUtils.setAlpha(isLight ? GdiUtils.colour(255, 255, 255) : GdiUtils.colour(0, 0, 0), a));
+                        g.FillSolidRect(startX, y, drawW, 1, GdiUtils.setAlpha(isLight ? GdiUtils.RGB(255, 255, 255) : GdiUtils.RGB(0, 0, 0), a));
                     }
                     for (let x = 0; x < w; x++) {
                         const nx = x / w;
@@ -1154,13 +1231,13 @@ class BackgroundRenderer {
                         const val = (band1 * 12.0) + (band2 * 8.0);
                         const dither = (rnd() - 0.5) * 1.5;
                         const finalVal = Math.round(val + dither);
-                        if (finalVal > 0) g.FillSolidRect(x, 0, 1, h, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), Math.min(255, finalVal)));
+                        if (finalVal > 0) g.FillSolidRect(x, 0, 1, h, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), Math.min(255, finalVal)));
                         const shadow = Math.exp(-((nx - 0.92) ** 2) * 14);
                         const shadowVal = Math.round((shadow * 12) + dither);
-                        if (shadowVal > 0) g.FillSolidRect(x, 0, 1, h, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), Math.min(255, shadowVal)));
+                        if (shadowVal > 0) g.FillSolidRect(x, 0, 1, h, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), Math.min(255, shadowVal)));
                     }
-                    g.FillSolidRect(0, 0, w, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 45));
-                    g.FillSolidRect(0, h - 1, w, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 60));
+                    g.FillSolidRect(0, 0, w, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 45));
+                    g.FillSolidRect(0, h - 1, w, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 60));
 
                 } else if (bgMode === VolumeConstants.BG_MODE.SANDBLAST) {
                     g.FillSolidRect(0, 0, w, h, theme.bg);
@@ -1172,12 +1249,12 @@ class BackgroundRenderer {
                             }
                         }
                     }
-                    g.FillSolidRect(0, 0, w, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 25));
-                    g.FillSolidRect(0, h - 1, w, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 45));
+                    g.FillSolidRect(0, 0, w, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 25));
+                    g.FillSolidRect(0, h - 1, w, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 45));
 
                 } else if (bgMode === VolumeConstants.BG_MODE.SATIN) {
                     g.FillSolidRect(0, 0, w, h, theme.bg);
-                    g.FillGradRect(0, 0, w, h, 90, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 18), GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 22));
+                    g.FillGradRect(0, 0, w, h, 90, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 18), GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 22));
 
                     const tile = this.getSatinTile();
                     if (tile) {
@@ -1234,11 +1311,13 @@ class BackgroundRenderer {
 }
 
 // ============================================================================================
-// 7. SPECULAR & DIAL RENDERER
+// 8. SPECULAR & DIAL RENDERER
 // ============================================================================================
 class DialRenderer {
     #bmpBase = null;
+    #bmpBaseRaw = null;
     #bmpLight = null;
+    #bmpLightRaw = null;
     #key = '';
 
     draw(gr, x, y, size, dialMode, customImgPath, theme, assetManager, bgRenderer, rotationAngleDeg = 0, spinImage = true, lightStyle = 0, lightAngleDeg = 315, lightStrength = 100, showHighlight = true) {
@@ -1246,6 +1325,7 @@ class DialRenderer {
         if (size <= 0) return;
 
         if (dialMode === VolumeConstants.DIAL_MODE.SOLID && (!showHighlight || lightStrength <= 0)) {
+            if (this.#bmpBase) this.invalidate();
             gr.FillEllipse(x, y, size, size, theme.inner);
             return;
         }
@@ -1256,11 +1336,7 @@ class DialRenderer {
         const key = `${size}|${dialMode}|${theme.inner}|${customImgPath}|${lightStyle}|${lightAngleDeg}|${lightStrength}|${showHighlight ? 1 : 0}`;
 
         if (this.#bmpBase && this.#key === key) {
-            gr.SetInterpolationMode(2);
-            gr.DrawImage(this.#bmpBase, x, y, size, size, 0, 0, size, size, drawAngle, 255);
-            if (needLight && this.#bmpLight) {
-                gr.DrawImage(this.#bmpLight, x, y, size, size, 0, 0, size, size, 0, 255);
-            }
+            this.#blitDial(gr, x, y, size, drawAngle, needLight);
             return;
         }
 
@@ -1286,7 +1362,6 @@ class DialRenderer {
 
             let seed = 54321;
             const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-
             const lightRad = ((lightAngleDeg % 360 + 360) % 360) * VolumeConstants.DEG2RAD;
 
             if (dialMode === VolumeConstants.DIAL_MODE.SOLID) {
@@ -1300,8 +1375,8 @@ class DialRenderer {
                     const grR = gi * grooveSpacing;
                     if (grR >= R - 1) continue;
                     const dither = (rnd() - 0.5) * 6;
-                    gBase.DrawEllipse(cx - grR, cy - grR, grR * 2, grR * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), GdiUtils.clamp(Math.round(18 + dither), 8, 32)));
-                    if (grR > 2) gBase.DrawEllipse(cx - (grR - 0.6), cy - (grR - 0.6), (grR - 0.6) * 2, (grR - 0.6) * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(10 + dither), 4, 22)));
+                    gBase.DrawEllipse(cx - grR, cy - grR, grR * 2, grR * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(18 + dither), 8, 32)));
+                    if (grR > 2) gBase.DrawEllipse(cx - (grR - 0.6), cy - (grR - 0.6), (grR - 0.6) * 2, (grR - 0.6) * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(10 + dither), 4, 22)));
                 }
 
             } else if (dialMode === VolumeConstants.DIAL_MODE.KNURLED) {
@@ -1326,23 +1401,23 @@ class DialRenderer {
                         if (!isOdd) {
                             const shadowA = Math.round((1 - t) * 75);
                             const brightA = Math.round(t * 60);
-                            if (shadowA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), shadowA));
-                            if (brightA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), brightA));
+                            if (shadowA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), shadowA));
+                            if (brightA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), brightA));
                         } else {
                             const brightA = Math.round((1 - t) * 60);
                             const shadowA = Math.round(t * 75);
-                            if (brightA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), brightA));
-                            if (shadowA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), shadowA));
+                            if (brightA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), brightA));
+                            if (shadowA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), shadowA));
                         }
                     }
                     const divA = baseA + fluteAngle * 0.5;
-                    gBase.DrawLine(cx + Math.sin(divA) * rCollarInner, cy - Math.cos(divA) * rCollarInner, cx + Math.sin(divA) * R, cy - Math.cos(divA) * R, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 140));
+                    gBase.DrawLine(cx + Math.sin(divA) * rCollarInner, cy - Math.cos(divA) * rCollarInner, cx + Math.sin(divA) * R, cy - Math.cos(divA) * R, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 140));
                 }
 
                 const trenchW = Math.max(2, Math.round(size * 0.016));
-                for (let t = 0; t < trenchW; t++) gBase.DrawEllipse(cx - (rCollarInner - t), cy - (rCollarInner - t), (rCollarInner - t) * 2, (rCollarInner - t) * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), Math.round(110 * (1 - t / trenchW))));
+                for (let t = 0; t < trenchW; t++) gBase.DrawEllipse(cx - (rCollarInner - t), cy - (rCollarInner - t), (rCollarInner - t) * 2, (rCollarInner - t) * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), Math.round(110 * (1 - t / trenchW))));
                 const rimR = rCollarInner - trenchW;
-                gBase.DrawEllipse(cx - rimR, cy - rimR, rimR * 2, rimR * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 50));
+                gBase.DrawEllipse(cx - rimR, cy - rimR, rimR * 2, rimR * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 50));
 
                 const grooveSpacing = Math.max(1.8, size * 0.007);
                 const numGrooves = Math.floor(rimR / grooveSpacing);
@@ -1350,8 +1425,8 @@ class DialRenderer {
                     const grR = gi * grooveSpacing;
                     if (grR >= rimR - 1) continue;
                     const dither = (rnd() - 0.5) * 6;
-                    gBase.DrawEllipse(cx - grR, cy - grR, grR * 2, grR * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), GdiUtils.clamp(Math.round(18 + dither), 8, 32)));
-                    if (grR > 2) gBase.DrawEllipse(cx - (grR - 0.6), cy - (grR - 0.6), (grR - 0.6) * 2, (grR - 0.6) * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(10 + dither), 4, 22)));
+                    gBase.DrawEllipse(cx - grR, cy - grR, grR * 2, grR * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(18 + dither), 8, 32)));
+                    if (grR > 2) gBase.DrawEllipse(cx - (grR - 0.6), cy - (grR - 0.6), (grR - 0.6) * 2, (grR - 0.6) * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(10 + dither), 4, 22)));
                 }
 
             } else if (dialMode === VolumeConstants.DIAL_MODE.BEADBLAST) {
@@ -1362,17 +1437,17 @@ class DialRenderer {
                         for (let tx = 0; tx < size; tx += 256) gBase.DrawImage(tile, tx, ty, 256, 256, 0, 0, 256, 256);
                     }
                 }
-                gBase.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 65));
+                gBase.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 65));
 
             } else if (dialMode === VolumeConstants.DIAL_MODE.SANDBLAST) {
                 gBase.FillSolidRect(0, 0, size, size, theme.inner);
                 for (let i = 50; i > 0; i--) {
                     let r = (i / 50) * (size * 0.7);
-                    gBase.FillEllipse(cx - r - size * 0.15, cy - r - size * 0.15, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 1));
+                    gBase.FillEllipse(cx - r - size * 0.15, cy - r - size * 0.15, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 1));
                 }
                 for (let i = 50; i > 0; i--) {
                     let r = (i / 50) * (size * 0.8);
-                    gBase.FillEllipse(cx - r + size * 0.15, cy - r + size * 0.15, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 1));
+                    gBase.FillEllipse(cx - r + size * 0.15, cy - r + size * 0.15, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 1));
                 }
                 const tile = bgRenderer.getSandblastTile();
                 if (tile) {
@@ -1391,7 +1466,7 @@ class DialRenderer {
                     const t = 1 - (r / R);
                     const alpha = GdiUtils.clamp(Math.round((t ** 1.6) * 165), 0, 255);
                     if (alpha > 0) {
-                        gBase.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), alpha));
+                        gBase.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alpha));
                     }
                 }
                 const rFalloffStart = R * 0.65;
@@ -1400,19 +1475,19 @@ class DialRenderer {
                     const t = (r - rFalloffStart) / (R - rFalloffStart);
                     const alpha = GdiUtils.clamp(Math.round((t ** 1.4) * 80), 0, 255);
                     if (alpha > 0) {
-                        gBase.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), alpha));
+                        gBase.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alpha));
                     }
                 }
-                gBase.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 45));
+                gBase.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 45));
 
                 const stepBorder = Math.max(0.95, (rBorderOuter - rBorderInner) / 16);
                 for (let r = rBorderInner; r <= rBorderOuter; r += stepBorder) {
                     const t = ((r - rBorderInner) / (rBorderOuter - rBorderInner)) * 2 - 1;
                     const darkA = GdiUtils.clamp(Math.round((1 - t * t) * 35 + 25), 0, 255);
-                    gBase.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), darkA));
+                    gBase.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), darkA));
                 }
-                gBase.DrawEllipse(cx - rBorderOuter, cy - rBorderOuter, rBorderOuter * 2, rBorderOuter * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 230));
-                gBase.DrawEllipse(cx - rBorderInner, cy - rBorderInner, rBorderInner * 2, rBorderInner * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 230));
+                gBase.DrawEllipse(cx - rBorderOuter, cy - rBorderOuter, rBorderOuter * 2, rBorderOuter * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 230));
+                gBase.DrawEllipse(cx - rBorderInner, cy - rBorderInner, rBorderInner * 2, rBorderInner * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 230));
 
                 let coreBmp = null, coreMask = null;
                 try {
@@ -1434,12 +1509,12 @@ class DialRenderer {
 
                                 const alphaGlow = GdiUtils.clamp(Math.round((z ** 3.5) * 40), 0, 255);
                                 if (alphaGlow > 0) {
-                                    cg.DrawEllipse(cCenter - r, cCenter - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), alphaGlow));
+                                    cg.DrawEllipse(cCenter - r, cCenter - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alphaGlow));
                                 }
 
                                 const alphaDark = GdiUtils.clamp(Math.round(((1 - z) ** 1.5) * 160), 0, 255);
                                 if (alphaDark > 0) {
-                                    cg.DrawEllipse(cCenter - r, cCenter - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), alphaDark));
+                                    cg.DrawEllipse(cCenter - r, cCenter - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alphaDark));
                                 }
                             }
 
@@ -1460,8 +1535,8 @@ class DialRenderer {
                         const cmg = coreMask.GetGraphics();
                         try {
                             cmg.SetSmoothingMode(2);
-                            cmg.FillSolidRect(0, 0, res, res, GdiUtils.colour(255, 255, 255));
-                            cmg.FillEllipse(0, 0, res, res, GdiUtils.colour(0, 0, 0));
+                            cmg.FillSolidRect(0, 0, res, res, GdiUtils.RGB(255, 255, 255));
+                            cmg.FillEllipse(0, 0, res, res, GdiUtils.RGB(0, 0, 0));
                         } finally {
                             coreMask.ReleaseGraphics(cmg);
                         }
@@ -1471,12 +1546,12 @@ class DialRenderer {
                     }
                 } finally {
                     if (coreMask?.Dispose) { try { coreMask.Dispose(); } catch {} }
-                    if (coreBmp?.Dispose) { try { coreBmp.Dispose(); } catch {} }
+                    if (coreBmp?.Dispose)  { try { coreBmp.Dispose(); }  catch {} }
                 }
 
             } else if (dialMode === VolumeConstants.DIAL_MODE.CARBON) {
                 const ic = GdiUtils.toRGB(theme.inner);
-                gBase.FillSolidRect(0, 0, size, size, GdiUtils.colour(ic[0] * 0.45, ic[1] * 0.45, ic[2] * 0.45));
+                gBase.FillSolidRect(0, 0, size, size, GdiUtils.RGB(ic[0] * 0.45, ic[1] * 0.45, ic[2] * 0.45));
                 const cell = GdiUtils.clamp(Math.round(size * 0.014), 3, 6);
                 const tile = bgRenderer.getCarbonTile(cell);
                 if (tile) {
@@ -1485,7 +1560,7 @@ class DialRenderer {
                         for (let tx = 0; tx < size; tx += tn) gBase.DrawImage(tile, tx, ty, tn, tn, 0, 0, tn, tn);
                     }
                 }
-                gBase.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 50));
+                gBase.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 50));
 
             } else if (dialMode === VolumeConstants.DIAL_MODE.IMAGE) {
                 const loaded = assetManager.getImage(customImgPath);
@@ -1518,7 +1593,7 @@ class DialRenderer {
                         const gi = gradBmp.GetGraphics();
                         try {
                             gi.SetSmoothingMode(2);
-                            gi.FillGradRect(0, 0, res, res, gdiAngle, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 0), GdiUtils.colour(255, 255, 255));
+                            gi.FillGradRect(0, 0, res, res, gdiAngle, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 0), GdiUtils.RGB(255, 255, 255));
                         } finally {
                             gradBmp.ReleaseGraphics(gi);
                         }
@@ -1527,14 +1602,13 @@ class DialRenderer {
                         const gm = maskBmp.GetGraphics();
                         try {
                             gm.SetSmoothingMode(2);
-                            gm.FillSolidRect(0, 0, res, res, GdiUtils.colour(255, 255, 255));
-                            gm.FillEllipse(0, 0, res, res, GdiUtils.colour(0, 0, 0));
+                            gm.FillSolidRect(0, 0, res, res, GdiUtils.RGB(255, 255, 255));
+                            gm.FillEllipse(0, 0, res, res, GdiUtils.RGB(0, 0, 0));
                         } finally {
                             maskBmp.ReleaseGraphics(gm);
                         }
 
                         gradBmp.ApplyMask(maskBmp);
-
                         gLight.SetInterpolationMode(2);
                         gLight.DrawImage(
                             gradBmp,
@@ -1550,7 +1624,7 @@ class DialRenderer {
                     gLight.DrawEllipse(
                         cx - maxRadius + 1, cy - maxRadius + 1,
                         (maxRadius - 1) * 2, (maxRadius - 1) * 2,
-                        1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(26 * strMul), 0, 255))
+                        1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(26 * strMul), 0, 255))
                     );
                 };
 
@@ -1566,11 +1640,11 @@ class DialRenderer {
                         const a2 = GdiUtils.clamp(Math.round(cone2 * 18 * strMul * (0.9 + rnd() * 0.2)), 0, 255);
                         const ex = cx + Math.sin(angle) * maxRadius;
                         const ey = cy - Math.cos(angle) * maxRadius;
-                        if (a1 > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), a1));
-                        if (a2 > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), a2));
+                        if (a1 > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a1));
+                        if (a2 > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a2));
                     }
-                    gLight.FillEllipse(cx - 1, cy - 1, 2, 2, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
-                    gLight.DrawEllipse(cx - maxRadius + 1, cy - maxRadius + 1, (maxRadius - 1) * 2, (maxRadius - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(38 * strMul), 0, 255)));
+                    gLight.FillEllipse(cx - 1, cy - 1, 2, 2, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - maxRadius + 1, cy - maxRadius + 1, (maxRadius - 1) * 2, (maxRadius - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(38 * strMul), 0, 255)));
                 };
 
                 const renderStudioRim = () => {
@@ -1588,15 +1662,15 @@ class DialRenderer {
 
                         if (dotKey > 0) {
                             const intKey = (dotKey ** 2.5) * 70 * strMul;
-                            gLight.DrawLine(sx, sy, ex, ey, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(intKey), 0, 255)));
+                            gLight.DrawLine(sx, sy, ex, ey, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(intKey), 0, 255)));
                         }
                         if (dotFill > 0) {
                             const intFill = (dotFill ** 2.2) * 28 * strMul;
-                            gLight.DrawLine(sx, sy, ex, ey, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(intFill), 0, 255)));
+                            gLight.DrawLine(sx, sy, ex, ey, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(intFill), 0, 255)));
                         }
                     }
-                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(40 * strMul), 0, 255)));
-                    gLight.DrawEllipse(cx - rCollar, cy - rCollar, rCollar * 2, rCollar * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(30 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(40 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - rCollar, cy - rCollar, rCollar * 2, rCollar * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(30 * strMul), 0, 255)));
                 };
 
                 const renderMicroBevel = () => {
@@ -1610,10 +1684,10 @@ class DialRenderer {
                             const intense = (dot ** 3.2) * 110 * strMul;
                             const ex = cx + Math.sin(a) * R,          ey = cy - Math.cos(a) * R;
                             const sx = cx + Math.sin(a) * rBevelInner, sy = cy - Math.cos(a) * rBevelInner;
-                            gLight.DrawLine(sx, sy, ex, ey, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(intense), 0, 255)));
+                            gLight.DrawLine(sx, sy, ex, ey, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(intense), 0, 255)));
                         }
                     }
-                    gLight.DrawEllipse(cx - R + 0.5, cy - R + 0.5, (R - 0.5) * 2, (R - 0.5) * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - R + 0.5, cy - R + 0.5, (R - 0.5) * 2, (R - 0.5) * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
                 };
 
                 const renderContourDome = () => {
@@ -1622,7 +1696,7 @@ class DialRenderer {
                         const t = 1 - (r / R);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.6) * 175 * strMul), 0, 255);
                         if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), alpha));
+                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alpha));
                         }
                     }
 
@@ -1632,10 +1706,10 @@ class DialRenderer {
                         const t = (r - rFalloffStart) / (R - rFalloffStart);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.4) * 80 * strMul), 0, 255);
                         if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), alpha));
+                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alpha));
                         }
                     }
-                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(45 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(45 * strMul), 0, 255)));
                 };
 
                 const renderConcaveBowl = () => {
@@ -1645,7 +1719,7 @@ class DialRenderer {
                         const t = 1 - (r / rShadowEnd);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.5) * 150 * strMul), 0, 255);
                         if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), alpha));
+                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alpha));
                         }
                     }
 
@@ -1655,10 +1729,10 @@ class DialRenderer {
                         const t = (r - rGlintStart) / (R - rGlintStart);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.8) * 80 * strMul), 0, 255);
                         if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), alpha));
+                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alpha));
                         }
                     }
-                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
                 };
                 
                 const renderSpunMetal = (maxRadius = R) => {
@@ -1666,9 +1740,9 @@ class DialRenderer {
                     const grooveStep = Math.max(3, Math.round(size * 0.010));
                     const maxRFloor = Math.floor(maxRadius);
                     for (let r = maxRFloor; r >= hubR + grooveStep; r -= grooveStep) {
-                        gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), GdiUtils.clamp(Math.round(18 * strMul), 0, 255)));
+                        gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(18 * strMul), 0, 255)));
                         if (r > hubR + 1) {
-                            gLight.DrawEllipse(cx - (r - 0.5), cy - (r - 0.5), (r - 0.5) * 2, (r - 0.5) * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(12 * strMul), 0, 255)));
+                            gLight.DrawEllipse(cx - (r - 0.5), cy - (r - 0.5), (r - 0.5) * 2, (r - 0.5) * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(12 * strMul), 0, 255)));
                         }
                     }
 
@@ -1700,15 +1774,15 @@ class DialRenderer {
                         const alphaH = GdiUtils.clamp(Math.round(highlight * 26 * grain * strMul), 0, 255);
                         const alphaS = GdiUtils.clamp(Math.round(shadow * 34 * grain * strMul), 0, 255);
 
-                        if (alphaH > 0) gLight.DrawLine(sx, sy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), alphaH));
-                        if (alphaS > 0) gLight.DrawLine(sx, sy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), alphaS));
+                        if (alphaH > 0) gLight.DrawLine(sx, sy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alphaH));
+                        if (alphaS > 0) gLight.DrawLine(sx, sy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alphaS));
                     }
 
                     for (let r = hubR; r > 0; r--) {
                         const t = 1 - (r / hubR);
-                        gLight.FillEllipse(cx - r, cy - r, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), GdiUtils.clamp(Math.round(t * 35 * strMul), 0, 255)));
+                        gLight.FillEllipse(cx - r, cy - r, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(t * 35 * strMul), 0, 255)));
                     }
-                    gLight.DrawEllipse(cx - maxRadius + 1, cy - maxRadius + 1, (maxRadius - 1) * 2, (maxRadius - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(38 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - maxRadius + 1, cy - maxRadius + 1, (maxRadius - 1) * 2, (maxRadius - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(38 * strMul), 0, 255)));
                 };
 
                 if (isAuto) {
@@ -1740,7 +1814,7 @@ class DialRenderer {
                         try {
                             bg.SetSmoothingMode(2);
                             const barAlpha = GdiUtils.clamp(Math.round(48 * strMul), 0, 255);
-                            bg.FillGradRect(0, 0, res, res, 0, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 0), GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), barAlpha), 0.5);
+                            bg.FillGradRect(0, 0, res, res, 0, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 0), GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), barAlpha), 0.5);
                         } finally {
                             barBmp.ReleaseGraphics(bg);
                         }
@@ -1749,8 +1823,8 @@ class DialRenderer {
                         const mg = maskBmp.GetGraphics();
                         try {
                             mg.SetSmoothingMode(2);
-                            mg.FillSolidRect(0, 0, res, res, GdiUtils.colour(255, 255, 255));
-                            mg.FillEllipse(0, 0, res, res, GdiUtils.colour(0, 0, 0));
+                            mg.FillSolidRect(0, 0, res, res, GdiUtils.RGB(255, 255, 255));
+                            mg.FillEllipse(0, 0, res, res, GdiUtils.RGB(0, 0, 0));
                         } finally {
                             maskBmp.ReleaseGraphics(mg);
                         }
@@ -1760,9 +1834,9 @@ class DialRenderer {
                         gLight.DrawImage(barBmp, cx - R, cy - R, dia, dia, 0, 0, res, res, lightAngleDeg, 255);
                     } finally {
                         if (maskBmp?.Dispose) { try { maskBmp.Dispose(); } catch {} }
-                        if (barBmp?.Dispose) { try { barBmp.Dispose(); } catch {} }
+                        if (barBmp?.Dispose)  { try { barBmp.Dispose(); }  catch {} }
                     }
-                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(25 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(25 * strMul), 0, 255)));
 
                 } else if (lightStyle === VolumeConstants.LIGHT_STYLE.CROSS) {
                     const rayCount = Math.max(220, Math.round(Math.PI * size * 1.2));
@@ -1774,9 +1848,9 @@ class DialRenderer {
                         const aF = GdiUtils.clamp(Math.round(flare * 42 * strMul * (0.92 + rnd() * 0.16)), 0, 255);
                         const ex = cx + Math.sin(angle) * (R + 1);
                         const ey = cy - Math.cos(angle) * (R + 1);
-                        if (aF > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), aF));
+                        if (aF > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), aF));
                     }
-                    gLight.FillEllipse(cx - 2, cy - 2, 4, 4, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), GdiUtils.clamp(Math.round(95 * strMul), 0, 255)));
+                    gLight.FillEllipse(cx - 2, cy - 2, 4, 4, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(95 * strMul), 0, 255)));
 
                 } else if (lightStyle === VolumeConstants.LIGHT_STYLE.STUDIO_SHEEN) {
                     renderStudioRim();
@@ -1788,11 +1862,11 @@ class DialRenderer {
                         const t = ((rRing - rDarkInner) / (rDarkOuter - rDarkInner)) * 2 - 1;
                         const darkAlpha = GdiUtils.clamp(Math.round((1 - t * t) * 140 * strMul), 0, 255);
                         if (darkAlpha > 0) {
-                            gLight.DrawEllipse(cx - rRing, cy - rRing, rRing * 2, rRing * 2, 1.5, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), darkAlpha));
+                            gLight.DrawEllipse(cx - rRing, cy - rRing, rRing * 2, rRing * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), darkAlpha));
                         }
                     }
-                    gLight.DrawEllipse(cx - rDarkOuter, cy - rDarkOuter, rDarkOuter * 2, rDarkOuter * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), GdiUtils.clamp(Math.round(90 * strMul), 0, 255)));
-                    gLight.DrawEllipse(cx - rDarkInner, cy - rDarkInner, rDarkInner * 2, rDarkInner * 2, 1, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), GdiUtils.clamp(Math.round(90 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - rDarkOuter, cy - rDarkOuter, rDarkOuter * 2, rDarkOuter * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(90 * strMul), 0, 255)));
+                    gLight.DrawEllipse(cx - rDarkInner, cy - rDarkInner, rDarkInner * 2, rDarkInner * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(90 * strMul), 0, 255)));
 
                     renderSoftSheen(45, rDarkInner);
 
@@ -1828,8 +1902,8 @@ class DialRenderer {
                 const mg = mask.GetGraphics();
                 try {
                     mg.SetSmoothingMode(2);
-                    mg.FillSolidRect(0, 0, size, size, GdiUtils.colour(255, 255, 255));
-                    mg.FillEllipse(0, 0, size, size, GdiUtils.colour(0, 0, 0));
+                    mg.FillSolidRect(0, 0, size, size, GdiUtils.RGB(255, 255, 255));
+                    mg.FillEllipse(0, 0, size, size, GdiUtils.RGB(0, 0, 0));
                 } finally {
                     mask.ReleaseGraphics(mg);
                 }
@@ -1845,24 +1919,49 @@ class DialRenderer {
             this.#bmpLight = bmpLight;
             bmpLight = null;
 
-            gr.SetInterpolationMode(2);
-            gr.DrawImage(this.#bmpBase, x, y, size, size, 0, 0, size, size, drawAngle, 255);
-            if (needLight && this.#bmpLight) {
-                gr.DrawImage(this.#bmpLight, x, y, size, size, 0, 0, size, size, 0, 255);
+            if (typeof this.#bmpBase.CreateRawBitmap === 'function') {
+                try { this.#bmpBaseRaw = this.#bmpBase.CreateRawBitmap(); } catch {}
             }
+            if (this.#bmpLight && typeof this.#bmpLight.CreateRawBitmap === 'function') {
+                try { this.#bmpLightRaw = this.#bmpLight.CreateRawBitmap(); } catch {}
+            }
+
+            this.#blitDial(gr, x, y, size, drawAngle, needLight);
         } catch {
-            if (gBase && bmpBase) { try { bmpBase.ReleaseGraphics(gBase); } catch {} gBase = null; }
+            if (gBase && bmpBase)   { try { bmpBase.ReleaseGraphics(gBase);   } catch {} gBase = null; }
             if (gLight && bmpLight) { try { bmpLight.ReleaseGraphics(gLight); } catch {} gLight = null; }
-            if (bmpBase?.Dispose) { try { bmpBase.Dispose(); } catch {} }
+            if (bmpBase?.Dispose)  { try { bmpBase.Dispose(); }  catch {} }
             if (bmpLight?.Dispose) { try { bmpLight.Dispose(); } catch {} }
             gr.FillEllipse(x, y, size, size, theme.inner);
         }
     }
 
+    #blitDial(gr, x, y, size, drawAngle, needLight) {
+        if (drawAngle === 0 && this.#bmpBaseRaw && typeof gr.GdiAlphaBlend === 'function') {
+            gr.GdiAlphaBlend(this.#bmpBaseRaw, x, y, size, size, 0, 0, size, size, 255);
+        } else if (this.#bmpBase) {
+            gr.SetInterpolationMode(2);
+            gr.DrawImage(this.#bmpBase, x, y, size, size, 0, 0, size, size, drawAngle, 255);
+        }
+
+        if (needLight) {
+            if (this.#bmpLightRaw && typeof gr.GdiAlphaBlend === 'function') {
+                gr.GdiAlphaBlend(this.#bmpLightRaw, x, y, size, size, 0, 0, size, size, 255);
+            } else if (this.#bmpLight) {
+                gr.SetInterpolationMode(2);
+                gr.DrawImage(this.#bmpLight, x, y, size, size, 0, 0, size, size, 0, 255);
+            }
+        }
+    }
+
     invalidate() {
-        if (this.#bmpBase?.Dispose) { try { this.#bmpBase.Dispose(); } catch {} }
-        if (this.#bmpLight?.Dispose) { try { this.#bmpLight.Dispose(); } catch {} }
+        if (this.#bmpBaseRaw?.Dispose)  { try { this.#bmpBaseRaw.Dispose();  } catch {} }
+        if (this.#bmpBase?.Dispose)     { try { this.#bmpBase.Dispose();     } catch {} }
+        if (this.#bmpLightRaw?.Dispose) { try { this.#bmpLightRaw.Dispose(); } catch {} }
+        if (this.#bmpLight?.Dispose)    { try { this.#bmpLight.Dispose();    } catch {} }
+        this.#bmpBaseRaw = null;
         this.#bmpBase = null;
+        this.#bmpLightRaw = null;
         this.#bmpLight = null;
         this.#key = '';
     }
@@ -1871,7 +1970,7 @@ class DialRenderer {
 }
 
 // ============================================================================================
-// 8. HUD MANAGER (STATIC)
+// 9. HUD MANAGER (STATIC INTERACTIVE SLIDERS)
 // ============================================================================================
 class HudManager {
     static activeSlider = null;
@@ -1921,7 +2020,7 @@ class HudManager {
         this.#timeoutTimer = window.SetTimeout(() => {
             this.activeSlider = null;
             this.#timeoutTimer = null;
-            window.Repaint();
+            if (window.IsVisible) window.Repaint();
         }, 3000);
     }
 
@@ -1943,16 +2042,21 @@ class HudManager {
 }
 
 // ============================================================================================
-// 9. MASTER SCENE CACHE
+// 10. MASTER SCENE CACHE
 // ============================================================================================
 class SceneCache {
     #bitmap = null;
+    #rawBitmap = null;
     #key = '';
 
     invalidate(bgRenderer, dialRenderer) {
+        if (this.#rawBitmap?.Dispose) {
+            try { this.#rawBitmap.Dispose(); } catch {}
+        }
         if (this.#bitmap?.Dispose) {
             try { this.#bitmap.Dispose(); } catch {}
         }
+        this.#rawBitmap = null;
         this.#bitmap = null;
         this.#key = '';
         if (bgRenderer) bgRenderer.invalidate();
@@ -1969,7 +2073,7 @@ class SceneCache {
 
     static layout(cache, props) {
         const rInner = cache.innerSize / 2;
-        const aoPad = props.showDropShadow ? Math.max(2, Math.round(cache.size * 0.014)) : 0;
+        const aoPad = props.showDropShadow ? Math.max(GdiUtils.scale(3), Math.round(cache.size * 0.022)) : 0;
         const arcBand = SceneCache.arcBand(props);
         const marginPx = GdiUtils.scale(props.tickMargin || 0) + arcBand;
         const sizeMul = 1.0 + (props.tickSizeBonus || 0) / 100;
@@ -1999,7 +2103,7 @@ class SceneCache {
         const a = GdiUtils.toRGB(theme.tick);
         const b = GdiUtils.toRGB(props.showOuterRing ? theme.knob : theme.bg);
         const k = 0.7;
-        return GdiUtils.colour(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+        return GdiUtils.RGB(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
     }
 
     static drawArc(g, cx, cy, r, a0, a1, width, colour) {
@@ -2034,6 +2138,7 @@ class SceneCache {
                 lastY = ny;
             }
         };
+
         if (props.showTicks && cache.tickAngles) {
             const intervalMode = props.majorTickInterval;
 
@@ -2053,7 +2158,7 @@ class SceneCache {
                 const strokeMinor = (intervalMode === VolumeConstants.MAJOR_INTERVAL.NONE) ? strokeMajor : Math.max(1, Math.round(cache.strokeWidth * 0.75 * sizeMul));
 
                 for (let i = iMin; i <= iMax; i++) {
-                    const a  = cache.tickAngles[i];
+                    const a = cache.tickAngles[i];
                     const isMajor = VolumeConstants.isMajorTick(i, intervalMode);
                     const len = isMajor ? lenMajor : lenMinor;
                     const stroke = isMajor ? strokeMajor : strokeMinor;
@@ -2066,7 +2171,7 @@ class SceneCache {
                 const rMin = (intervalMode === VolumeConstants.MAJOR_INTERVAL.NONE) ? rMaj : Math.max(1.5, Math.round(span * 0.08 * sizeMul));
 
                 for (let i = iMin; i <= iMax; i++) {
-                    const a  = cache.tickAngles[i];
+                    const a = cache.tickAngles[i];
                     const isMajor = VolumeConstants.isMajorTick(i, intervalMode);
                     const px = cx + Math.sin(a) * rPip;
                     const py = cy - Math.cos(a) * rPip;
@@ -2083,12 +2188,10 @@ class SceneCache {
 
                 for (let i = iMin; i <= iMax; i++) {
                     const a  = cache.tickAngles[i];
-                    const sa = Math.sin(a);
-                    const ca = Math.cos(a);
+                    const sa = Math.sin(a), ca = Math.cos(a);
                     const isMajor = VolumeConstants.isMajorTick(i, intervalMode);
                     const len = isMajor ? lenMajor : lenMinor;
-                    const r1 = rBase;
-                    const r2 = rBase + len;
+                    const r1 = rBase, r2 = rBase + len;
                     const w1 = Math.max(1, Math.round((isMajor ? cache.strokeWidth * 0.85 : cache.strokeWidth * 0.5) * sizeMul));
                     const w2 = Math.max(1.5, Math.round((isMajor ? cache.strokeWidth * 1.8 : cache.strokeWidth * 1.1) * sizeMul));
 
@@ -2097,13 +2200,7 @@ class SceneCache {
                     const p3x = cx + sa * r2 + ca * w2, p3y = cy - ca * r2 + sa * w2;
                     const p4x = cx + sa * r2 - ca * w2, p4y = cy - ca * r2 - sa * w2;
 
-                    const flat = [p1x, p1y, p2x, p2y, p3x, p3y, p4x, p4y];
-                    const pts2D = [[p1x, p1y], [p2x, p2y], [p3x, p3y], [p4x, p4y]];
-                    try {
-                        g.FillPolygon(theme.tick, 0, flat);
-                    } catch {
-                        try { g.FillPolygon(theme.tick, 0, pts2D); } catch {}
-                    }
+                    GdiUtils.fillPolygon(g, theme.tick, 0, [p1x, p1y, p2x, p2y, p3x, p3y, p4x, p4y]);
                 }
             } else if (props.tickStyle === VolumeConstants.TICK_STYLE.DIAMONDS) {
                 const pipRatio = props.showDropShadow ? 0.40 : 0.52;
@@ -2113,26 +2210,18 @@ class SceneCache {
 
                 for (let i = iMin; i <= iMax; i++) {
                     const a  = cache.tickAngles[i];
-                    const sa = Math.sin(a);
-                    const ca = Math.cos(a);
+                    const sa = Math.sin(a), ca = Math.cos(a);
                     const isMajor = VolumeConstants.isMajorTick(i, intervalMode);
                     const dRad = isMajor ? dRadMaj : dRadMin;
-                    const px = cx + sa * rPip;
-                    const py = cy - ca * rPip;
+                    const px = cx + sa * rPip, py = cy - ca * rPip;
 
-                    const tX = px + sa * dRad, tY = py - ca * dRad;
-                    const bX = px - sa * dRad, bY = py + ca * dRad;
+                    const tX = px + sa * dRad,          tY = py - ca * dRad;
+                    const bX = px - sa * dRad,          bY = py + ca * dRad;
                     const lX = px - ca * (dRad * 0.65), lY = py - sa * (dRad * 0.65);
                     const rX = px + ca * (dRad * 0.65), rY = py + sa * (dRad * 0.65);
 
                     const col = isMajor ? theme.tick : GdiUtils.setAlpha(theme.tick, 180);
-                    const flat = [tX, tY, rX, rY, bX, bY, lX, lY];
-                    const pts2D = [[tX, tY], [rX, rY], [bX, bY], [lX, lY]];
-                    try {
-                        g.FillPolygon(col, 0, flat);
-                    } catch {
-                        try { g.FillPolygon(col, 0, pts2D); } catch {}
-                    }
+                    GdiUtils.fillPolygon(g, col, 0, [tX, tY, rX, rY, bX, bY, lX, lY]);
                 }
             } else if (props.tickStyle === VolumeConstants.TICK_STYLE.BOUNDED) {
                 const rOuterArc = rBase + span;
@@ -2145,8 +2234,7 @@ class SceneCache {
 
                 for (let i = iMin; i <= iMax; i++) {
                     const a  = cache.tickAngles[i];
-                    const sa = Math.sin(a);
-                    const ca = Math.cos(a);
+                    const sa = Math.sin(a), ca = Math.cos(a);
                     const isMajor = VolumeConstants.isMajorTick(i, intervalMode);
                     const len = isMajor ? lenMajor : lenMinor;
                     const rInnerTick = rOuterArc - len;
@@ -2223,6 +2311,19 @@ class SceneCache {
         }
     }
 
+    drawBase(gr, w, h, cache, props, theme, bgRenderer, dialRenderer, assetManager, config) {
+        if (w <= 0 || h <= 0) return;
+        this.getScene(w, h, cache, props, theme, bgRenderer, dialRenderer, assetManager, config);
+        if (!window.IsTransparent && this.#rawBitmap && typeof gr.GdiDrawBitmap === 'function') {
+            gr.GdiDrawBitmap(this.#rawBitmap, 0, 0, w, h, 0, 0, w, h);
+        } else if (this.#rawBitmap && typeof gr.GdiAlphaBlend === 'function') {
+            gr.GdiAlphaBlend(this.#rawBitmap, 0, 0, w, h, 0, 0, w, h, 255);
+        } else if (this.#bitmap) {
+            gr.SetInterpolationMode(2);
+            gr.DrawImage(this.#bitmap, 0, 0, w, h, 0, 0, w, h);
+        }
+    }
+
     getScene(w, h, cache, props, theme, bgRenderer, dialRenderer, assetManager, config) {
         if (w <= 0 || h <= 0) return null;
 
@@ -2245,10 +2346,7 @@ class SceneCache {
 
         if (this.#bitmap && this.#key === key) return this.#bitmap;
 
-        if (this.#bitmap?.Dispose) {
-            try { this.#bitmap.Dispose(); } catch {}
-        }
-        this.#bitmap = null;
+        this.invalidate(null, null);
         this.#key = key;
 
         let bmp = null;
@@ -2260,10 +2358,8 @@ class SceneCache {
 
                 const cx = cache.cx;
                 const cy = cache.cy;
-
                 const L = SceneCache.layout(cache, props);
                 const { aoPad, sizeMul, rBase, rOuter, span } = L;
-
                 const sweepTotal = config.ANGLE_MAX - config.ANGLE_MIN;
 
                 // 1. Backplate
@@ -2274,16 +2370,23 @@ class SceneCache {
                     g.FillEllipse(cx - rOuter, cy - rOuter, rOuter * 2, rOuter * 2, theme.knob);
                 }
 
-                // 3. Ambient Occlusion Shadow
+                // 3. Ambient Occlusion Shadow (Base Crease & Hole Shadow)
                 if (props.showDropShadow && aoPad > 0) {
-                    const aoSteps = Math.max(6, aoPad * 2);
-                    for (let s = aoSteps; s >= 1; s--) {
-                        const sp = (s / aoSteps) * aoPad;
-                        const alpha = Math.round(((1 - (s / aoSteps)) ** 1.4) * 80);
-                        if (alpha <= 0) continue;
-                        const dia = cache.innerSize + sp * 2;
-                        g.FillEllipse(cx - dia / 2, cy - dia / 2, dia, dia, GdiUtils.setAlpha(GdiUtils.colour(16, 16, 16), alpha));
+                    const rInner = cache.innerSize / 2;
+                    const aoSteps = Math.max(8, Math.round(aoPad * 2.5));
+
+                    // Smooth high-contrast radial shadow falloff outward from the dial edge
+                    for (let s = 0; s <= aoSteps; s++) {
+                        const frac = s / aoSteps;
+                        const curR = rInner + frac * aoPad;
+                        const alpha = Math.round(140 * Math.pow(1 - frac, 1.6));
+                        if (alpha > 0) {
+                            g.DrawEllipse(cx - curR, cy - curR, curR * 2, curR * 2, 1, GdiUtils.RGBA(20, 20, 20, alpha));
+                        }
                     }
+
+                    // Dense contact crease right at the junction where the dial meets the base
+                    g.DrawEllipse(cx - rInner, cy - rInner, rInner * 2, rInner * 2, Math.max(1, GdiUtils.scale(1.5)), GdiUtils.RGBA(24, 24, 24, 245));
                 }
 
                 // 3b. Level-arc track (dim ring; lit portion is drawn live)
@@ -2315,6 +2418,9 @@ class SceneCache {
 
             this.#bitmap = bmp;
             bmp = null;
+            if (typeof this.#bitmap.CreateRawBitmap === 'function') {
+                try { this.#rawBitmap = this.#bitmap.CreateRawBitmap(); } catch {}
+            }
             return this.#bitmap;
         } catch {
             if (bmp?.Dispose) { try { bmp.Dispose(); } catch {} }
@@ -2324,7 +2430,7 @@ class SceneCache {
 }
 
 // ============================================================================================
-// 10. DYNAMIC CONFIGURATION & VOLUME MATH
+// 11. DYNAMIC CONFIGURATION & VOLUME MATH
 // ============================================================================================
 class VolumeConfig {
     static DRAG_SCALE = 0.5;
@@ -2357,7 +2463,7 @@ const VOL_SLOPE_2 = (VolumeConfig.DB_BREAKPOINT_2 - VolumeConfig.DB_BREAKPOINT_1
 const VOL_SLOPE_3 = Math.abs(VolumeConfig.DB_BREAKPOINT_2) / (100 - VolumeConfig.VOL_BREAKPOINT_2);
 
 // ============================================================================================
-// 11. STATE MANAGEMENT (SUB-RECT INVALIDATION & ZERO-IDLE)
+// 12. STATE MANAGEMENT (ZERO-IDLE ACCELERATION)
 // ============================================================================================
 class VolumeState {
     dragging = false;
@@ -2403,7 +2509,7 @@ class VolumeState {
 
         const padBase = hasShadow ? Math.max(4, Math.round(VolumeConfig.BASE_PADDING * 0.65)) : VolumeConfig.BASE_PADDING;
         const padding = GdiUtils.scale(padBase);
-        const innerRatio = hasShadow ? 0.89 : VolumeConfig.INNER_RATIO;
+        const innerRatio = hasShadow ? 0.88 : VolumeConfig.INNER_RATIO;
         
         const marginPx = GdiUtils.scale(tickMargin) + SceneCache.arcBand(props);
         const sizeMul = 1.0 + (tickSizeBonus / 100);
@@ -2430,7 +2536,7 @@ class VolumeState {
         cache.markerWidth = Math.max(1, Math.round(cache.size * VolumeConfig.MARKER_WIDTH_RATIO));
 
         const rInner = cache.innerSize / 2;
-        const aoPad = hasShadow ? Math.max(2, Math.round(cache.size * 0.014)) : 0;
+        const aoPad = hasShadow ? Math.max(GdiUtils.scale(3), Math.round(cache.size * 0.022)) : 0;
         const rBase = Math.min(cache.radius - 2, rInner + aoPad + marginPx);
         cache.rOuter = Math.min(cache.radius, rBase + (cache.tickLength * 1.6 * sizeMul));
 
@@ -2455,9 +2561,9 @@ class VolumeState {
     }
 
     startAnimation() {
-        if (this.#animationTimer || !window.IsVisible) return;
+        if (this.#animationTimer || !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
         this.#animationTimer = window.SetInterval(() => {
-            if (!window.IsVisible) {
+            if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
                 this.stopAnimation();
                 return;
             }
@@ -2511,7 +2617,7 @@ class VolumeState {
 }
 
 // ============================================================================================
-// 12. VOLUME ENGINE
+// 13. VOLUME ENGINE
 // ============================================================================================
 class VolumeEngine {
     static uiToDb(v, props) {
@@ -2548,7 +2654,7 @@ class VolumeEngine {
         }
     }
 
-    static syncFromFoobar(state, props, snap = true) {
+    static syncFromFoobar(state, props, snap = true, allowRepaint = true) {
         const prevMuted = state.isMuted;
         const prevTarget = state.targetAngle;
         const prevCurrent = state.currentAngle;
@@ -2559,6 +2665,7 @@ class VolumeEngine {
             state.targetAngle = state.dragTargetAngle = this.uiToAngle(state.uiVolume);
             if (snap) state.currentAngle = state.targetAngle;
 
+            if (!allowRepaint) return;
             const muteChanged = prevMuted !== state.isMuted;
             const angleChanged = Math.abs(prevTarget - state.targetAngle) > 0.001 || Math.abs(prevCurrent - state.currentAngle) > 0.001;
             if (muteChanged || angleChanged) {
@@ -2589,13 +2696,11 @@ class VolumeEngine {
 }
 
 // ============================================================================================
-// 13. MAIN RENDERER (LOW-ALLOCATION VECTOR PIPELINE)
+// 14. MAIN RENDERER (LOW-ALLOCATION VECTOR PIPELINE)
 // ============================================================================================
 class MainRenderer {
     #flat3 = [0, 0, 0, 0, 0, 0];
-    #pts3  = [[0, 0], [0, 0], [0, 0]];
     #flat4 = [0, 0, 0, 0, 0, 0, 0, 0];
-    #pts4  = [[0, 0], [0, 0], [0, 0], [0, 0]];
 
     draw(gr, w, h, state, themes, properties, sceneCache, dialRenderer, bgRenderer, assetManager) {
         if (w <= 10 || h <= 10 || !window.IsVisible) return;
@@ -2610,10 +2715,10 @@ class MainRenderer {
         try {
             const isMuted = state.isMuted;
 
-            gr.SetInterpolationMode(2);
-            const baseBmp = sceneCache.getScene(w, h, cache, props, theme, bgRenderer, dialRenderer, assetManager, VolumeConfig);
-            if (baseBmp) gr.DrawImage(baseBmp, 0, 0, w, h, 0, 0, w, h);
+            // 1. Draw cached hardware-accelerated scene
+            sceneCache.drawBase(gr, w, h, cache, props, theme, bgRenderer, dialRenderer, assetManager, VolumeConfig);
 
+            // 2. Spinning dial face (if rotating mode is on)
             if (props.spinDialImage) {
                 const rotationAngleDeg = state.currentAngle + VolumeConfig.ROTATION_OFFSET;
                 const innerX = cache.cx - cache.innerSize / 2;
@@ -2625,6 +2730,7 @@ class MainRenderer {
                 );
             }
 
+            // 3. Lit dynamic level arc and ticks
             if (props.levelArc || (props.litTicks && props.showTicks)) {
                 const frac = GdiUtils.clamp((state.currentAngle - VolumeConfig.ANGLE_MIN) / VolumeConfig.SWEEP_TOTAL, 0, 1);
                 if (!isMuted && frac > 0.002) {
@@ -2634,7 +2740,7 @@ class MainRenderer {
                     if (props.levelArc) {
                         const a0 = cache.tickAngles[0];
                         const a1 = a0 + (cache.tickAngles[N - 1] - a0) * frac;
-                        SceneCache.drawArc(gr, cache.cx, cache.cy, L.arcR, a0, a1, L.arcW + 4, GdiUtils.setAlpha(accent, 50));
+                        SceneCache.drawArc(gr, cache.cx, cache.cy, L.arcR, a0, a1, L.arcW + GdiUtils.scale(4), GdiUtils.setAlpha(accent, 50));
                         SceneCache.drawArc(gr, cache.cx, cache.cy, L.arcR, a0, a1, L.arcW, accent);
                     }
                     if (props.litTicks && props.showTicks) {
@@ -2652,6 +2758,7 @@ class MainRenderer {
                 }
             }
 
+            // 4. Dial Marker Indicator
             if (props.showDialMarker) {
                 const rotationAngleDeg = state.currentAngle + VolumeConfig.ROTATION_OFFSET;
                 const rad = rotationAngleDeg * VolumeConstants.DEG2RAD;
@@ -2662,53 +2769,30 @@ class MainRenderer {
                 const style = props.markerStyle;
                 const cx = cache.cx, cy = cache.cy, size = cache.size, rDial = cache.innerSize / 2;
 
-                const f3 = this.#flat3, p3 = this.#pts3;
-                const f4 = this.#flat4, p4 = this.#pts4;
+                const f3 = this.#flat3;
+                const f4 = this.#flat4;
 
                 const drawFacet3 = (col, x1, y1, x2, y2, x3, y3, overlayAlpha, isHighlight) => {
                     f3[0] = x1; f3[1] = y1; f3[2] = x2; f3[3] = y2; f3[4] = x3; f3[5] = y3;
-                    p3[0][0] = x1; p3[0][1] = y1;
-                    p3[1][0] = x2; p3[1][1] = y2;
-                    p3[2][0] = x3; p3[2][1] = y3;
-                    try {
-                        gr.FillPolygon(col, 0, f3);
-                    } catch {
-                        try { gr.FillPolygon(col, 0, p3); } catch {}
-                    }
+                    GdiUtils.fillPolygon(gr, col, 0, f3);
                     if (overlayAlpha > 0) {
                         const finalAlpha = isMuted ? Math.round(overlayAlpha * 0.35) : overlayAlpha;
                         const overlay = isHighlight 
-                            ? GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), finalAlpha) 
-                            : GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), finalAlpha);
-                        try {
-                            gr.FillPolygon(overlay, 0, f3);
-                        } catch {
-                            try { gr.FillPolygon(overlay, 0, p3); } catch {}
-                        }
+                            ? GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), finalAlpha) 
+                            : GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), finalAlpha);
+                        GdiUtils.fillPolygon(gr, overlay, 0, f3);
                     }
                 };
 
                 const drawFacet4 = (col, x1, y1, x2, y2, x3, y3, x4, y4, overlayAlpha, isHighlight) => {
                     f4[0] = x1; f4[1] = y1; f4[2] = x2; f4[3] = y2; f4[4] = x3; f4[5] = y3; f4[6] = x4; f4[7] = y4;
-                    p4[0][0] = x1; p4[0][1] = y1;
-                    p4[1][0] = x2; p4[1][1] = y2;
-                    p4[2][0] = x3; p4[2][1] = y3;
-                    p4[3][0] = x4; p4[3][1] = y4;
-                    try {
-                        gr.FillPolygon(col, 0, f4);
-                    } catch {
-                        try { gr.FillPolygon(col, 0, p4); } catch {}
-                    }
+                    GdiUtils.fillPolygon(gr, col, 0, f4);
                     if (overlayAlpha > 0) {
                         const finalAlpha = isMuted ? Math.round(overlayAlpha * 0.35) : overlayAlpha;
                         const overlay = isHighlight 
-                            ? GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), finalAlpha) 
-                            : GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), finalAlpha);
-                        try {
-                            gr.FillPolygon(overlay, 0, f4);
-                        } catch {
-                            try { gr.FillPolygon(overlay, 0, p4); } catch {}
-                        }
+                            ? GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), finalAlpha) 
+                            : GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), finalAlpha);
+                        GdiUtils.fillPolygon(gr, overlay, 0, f4);
                     }
                 };
 
@@ -2817,7 +2901,7 @@ class MainRenderer {
                         gr.FillEllipse(px - dr * 1.2, py - dr * 1.2, dr * 2.4, dr * 2.4, GdiUtils.setAlpha(glow, 70));
                     }
                     gr.FillEllipse(px - dr, py - dr, dr * 2, dr * 2, GdiUtils.setAlpha(glow, isMuted ? 90 : 255));
-                    gr.FillEllipse(px - dr * 0.45, py - dr * 0.85, dr * 0.7, dr * 0.7, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), isMuted ? 40 : 170));
+                    gr.FillEllipse(px - dr * 0.45, py - dr * 0.85, dr * 0.7, dr * 0.7, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), isMuted ? 40 : 170));
                 } else if (style === VolumeConstants.MARKER_STYLE.GLOW_LINE) {
                     const glow = SceneCache.accentColour(props, theme);
                     const x1 = cx + sr * rDial * 0.52, y1 = cy - cr * rDial * 0.52;
@@ -2827,25 +2911,32 @@ class MainRenderer {
                         gr.DrawLine(x1, y1, x2, y2, cache.markerWidth + 3, GdiUtils.setAlpha(glow, 90));
                     }
                     gr.DrawLine(x1, y1, x2, y2, cache.markerWidth + 1, GdiUtils.setAlpha(glow, isMuted ? 90 : 255));
-                    gr.DrawLine(x1, y1, x2, y2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), isMuted ? 30 : 150));
+                    gr.DrawLine(x1, y1, x2, y2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), isMuted ? 30 : 150));
                 } else if (style === VolumeConstants.MARKER_STYLE.GROOVE) {
                     const glow = SceneCache.accentColour(props, theme);
                     const x1 = cx + sr * rDial * 0.60, y1 = cy - cr * rDial * 0.60;
                     const x2 = cx + sr * rDial * 0.96, y2 = cy - cr * rDial * 0.96;
                     const slotW = cache.markerWidth * 2.4 + 2;
                     const off = slotW / 2;
-                    gr.DrawLine(x1, y1, x2, y2, slotW, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 150));
-                    gr.DrawLine(x1 + cr * off, y1 + sr * off, x2 + cr * off, y2 + sr * off, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 38));
+                    gr.DrawLine(x1, y1, x2, y2, slotW, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 150));
+                    gr.DrawLine(x1 + cr * off, y1 + sr * off, x2 + cr * off, y2 + sr * off, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 38));
                     gr.DrawLine(x1, y1, x2, y2, Math.max(1, Math.round(cache.markerWidth * 0.9)), GdiUtils.setAlpha(glow, isMuted ? 90 : 235));
                 } else if (style === VolumeConstants.MARKER_STYLE.FULL_LINE) {
                     gr.DrawLine(cx, cy, cx + sr * rDial * 0.975, cy - cr * rDial * 0.975, cache.markerWidth + 2, markerCol);
                 }
             }
 
+            // 5. Interactive On-Screen Slider HUD
             if (HudManager.activeSlider) {
-                const barW = Math.min(240, Math.round(w * 0.70)), barH = 6, pad = 12, boxW = barW + pad * 2, boxH = 44;
-                const bx = Math.floor((w - boxW) / 2), by = h - boxH - 12;
+                const barW = Math.min(GdiUtils.scale(240), Math.max(GdiUtils.scale(40), Math.round(w * 0.70)));
+                const barH = Math.max(4, GdiUtils.scale(6));
+                const pad  = GdiUtils.scale(12);
                 const font = HudManager.getFont(10, true);
+                const textH = font ? font.Height : GdiUtils.scale(16);
+                const boxW = Math.min(w, barW + pad * 2);
+                const boxH = textH + barH + GdiUtils.scale(18);
+                const bx = Math.max(0, Math.floor((w - boxW) / 2));
+                const by = Math.max(0, h - boxH - GdiUtils.scale(12));
                 let valStr = '', ratio = 0;
 
                 if (HudManager.activeSlider === 'TickMargin') {
@@ -2866,17 +2957,18 @@ class MainRenderer {
                     ratio = val / 359;
                 }
 
-                gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.colour(14, 15, 18), 225));
-                gr.DrawRect(bx, by, boxW, boxH, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 55));
+                gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.RGB(14, 15, 18), 225));
+                gr.DrawRect(bx, by, boxW, boxH, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 55));
 
                 if (font) {
                     const lSize = gr.MeasureString(valStr, font, 0, 0, 9999, 9999);
-                    gr.DrawString(valStr, font, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 235), (w - lSize.Width) / 2, by + 6, lSize.Width + 4, lSize.Height + 2);
+                    gr.SetTextRenderingHint(4);
+                    gr.DrawString(valStr, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 235), (w - lSize.Width) / 2, by + GdiUtils.scale(5), lSize.Width + 4, lSize.Height + 2);
                 }
 
-                const trackX = bx + pad, trackY = by + 26;
-                gr.FillSolidRect(trackX, trackY, barW, barH, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 45));
-                gr.FillSolidRect(trackX, trackY, Math.round(barW * ratio), barH, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 210));
+                const trackX = bx + pad, trackY = by + textH + GdiUtils.scale(10);
+                gr.FillSolidRect(trackX, trackY, barW, barH, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 45));
+                gr.FillSolidRect(trackX, trackY, Math.round(barW * ratio), barH, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 210));
             }
 
         } catch (e) {
@@ -2886,7 +2978,7 @@ class MainRenderer {
 }
 
 // ============================================================================================
-// 14. INPUT MANAGER
+// 15. INPUT MANAGER
 // ============================================================================================
 class InputManager {
     static hitTest(x, y, state, w, h, props) {
@@ -2995,7 +3087,7 @@ class InputManager {
 }
 
 // ============================================================================================
-// 15. CONTEXT MENU MANAGER (DECLARATIVE MENU BUILDER)
+// 16. CONTEXT MENU MANAGER (DECLARATIVE MENU BUILDER)
 // ============================================================================================
 class ContextMenuManager {
     constructor(controller) {
@@ -3079,29 +3171,26 @@ class ContextMenuManager {
         const lumBg = 0.299 * rgbBg[0] + 0.587 * rgbBg[1] + 0.114 * rgbBg[2];
         const isPastel = chosen.toLowerCase().includes('pastel') || lumBg > 160;
 
-        // 70% chance for pastel/light themes to use a contrasting dark backplate
         if (isPastel && Math.random() < 0.70) {
             this.controller.themes.seedDraftFromTheme(chosenTheme);
             customDraftMixed = true;
 
             const darkBgOptions = [
-                GdiUtils.colour(22, 22, 22), // Satin Black
-                GdiUtils.colour(26, 28, 32), // Studio Console Charcoal
-                GdiUtils.colour(30, 28, 25), // Vintage Hi-Fi Dark
-                GdiUtils.colour(32, 32, 32), // Classic Dark Gray
-                GdiUtils.colour(20, 22, 26), // Deep Slate
-                // Deep dark tinted shades of the pastel color itself:
-                GdiUtils.colour(Math.round(rgbBg[0] * 0.13), Math.round(rgbBg[1] * 0.13), Math.round(rgbBg[2] * 0.13)),
-                GdiUtils.colour(Math.round(rgbBg[0] * 0.18), Math.round(rgbBg[1] * 0.18), Math.round(rgbBg[2] * 0.18))
+                GdiUtils.RGB(22, 22, 22),
+                GdiUtils.RGB(26, 28, 32),
+                GdiUtils.RGB(30, 28, 25),
+                GdiUtils.RGB(32, 32, 32),
+                GdiUtils.RGB(20, 22, 26),
+                GdiUtils.RGB(Math.round(rgbBg[0] * 0.13), Math.round(rgbBg[1] * 0.13), Math.round(rgbBg[2] * 0.13)),
+                GdiUtils.RGB(Math.round(rgbBg[0] * 0.18), Math.round(rgbBg[1] * 0.18), Math.round(rgbBg[2] * 0.18))
             ];
             const darkBg = darkBgOptions[rand(0, darkBgOptions.length - 1)];
             this.controller.themes.updateDraft('bg', darkBg);
 
-            // Ensure tick marks maintain clear contrast against the new dark backplate
             const rgbTick = GdiUtils.toRGB(this.controller.themes.draftTheme.tick);
             const lumTick = 0.299 * rgbTick[0] + 0.587 * rgbTick[1] + 0.114 * rgbTick[2];
             if (lumTick < 140) {
-                this.controller.themes.updateDraft('tick', GdiUtils.colour(
+                this.controller.themes.updateDraft('tick', GdiUtils.RGB(
                     Math.min(255, Math.round(rgbTick[0] * 1.5 + 40)),
                     Math.min(255, Math.round(rgbTick[1] * 1.5 + 40)),
                     Math.min(255, Math.round(rgbTick[2] * 1.5 + 40))
@@ -3109,7 +3198,6 @@ class ContextMenuManager {
             }
         }
 
-        // 30% chance for dual-tone knob ring mixing
         if (Math.random() < 0.30) {
             const otherThemes = this.controller.themes.themes.filter(t => t.name !== chosen && t.name !== '~Preview');
             if (otherThemes.length > 0) {
@@ -3248,7 +3336,7 @@ class ContextMenuManager {
 
         const m = new MenuBuilder();
 
-        // 1. Theme (Top-Level Quick Access)
+        // 1. Theme
         m.addSubMenu('Theme', (themeMenu) => {
             for (const name of names) {
                 const isCustom = c.themes.get(name)?.custom;
@@ -3474,12 +3562,12 @@ class ContextMenuManager {
             appearMenu.addSubMenu('Markers && Pointer', (markerMenu) => {
                 markerMenu.addSubMenu('Tick Mark Style', (tickMenu) => {
                     const tickLabels = [
-                        'Uniform Lines', 'Lines (Major & Minor)', 'Precision Dots / Pips',
+                        'Uniform Lines', 'Lines (Major && Minor)', 'Precision Dots / Pips',
                         'Milled Studio Wedges (Blocks)', 'Precision Diamond Pips',
                         'Laboratory Bounded Arc', 'Min / Max Text Arc', 'Precision Dots + Outer Arc'
                     ];
                     tickLabels.forEach((label, i) => {
-                        tickMenu.addItem(GdiUtils.escapeMenuLabel(label), () => {
+                        tickMenu.addItem(label, () => {
                             c.properties.set('tickStyle', i);
                             c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
                             c.state.requestRepaint();
@@ -3750,10 +3838,11 @@ class ContextMenuManager {
 }
 
 // ============================================================================================
-// 16. CENTRAL CONTROLLER & SMP HOOKS
+// 17. CENTRAL CONTROLLER & SMP HOOKS
 // ============================================================================================
 class VolumeKnobController {
     #panelState = VolumeConstants.LIFECYCLE.BOOT;
+    #wasHidden = false;
     #notifyText = '';
     #notifyTimeout = null;
     #notifyFont = null;
@@ -3802,7 +3891,6 @@ class VolumeKnobController {
 
         this.#panelState = VolumeConstants.LIFECYCLE.LIVE;
         VolumeEngine.syncFromFoobar(this.state, this.properties.values);
-        this.state.startAnimation();
         this.#updatePauseBlink();
 
         this.#startupTimer = window.SetTimeout(() => {
@@ -3830,9 +3918,9 @@ class VolumeKnobController {
         this.#notifyTimeout = window.SetTimeout(() => {
             this.#notifyText = '';
             this.#notifyTimeout = null;
-            window.Repaint();
+            if (window.IsVisible) window.Repaint();
         }, 1500);
-        window.Repaint();
+        if (window.IsVisible) window.Repaint();
     }
 
     getSyncBtnMetrics() {
@@ -3890,7 +3978,7 @@ class VolumeKnobController {
 
     #scaleColour(col, f) {
         const rgb = GdiUtils.toRGB(col);
-        return GdiUtils.colour(rgb[0] * f, rgb[1] * f, rgb[2] * f);
+        return GdiUtils.RGB(rgb[0] * f, rgb[1] * f, rgb[2] * f);
     }
 
     #drawSyncBox(gr, r, hovered) {
@@ -3899,7 +3987,7 @@ class VolumeKnobController {
         const edge = this.#scaleColour(theme.knob, 1.35);
         gr.FillSolidRect(r.x, r.y, r.w, r.h, GdiUtils.setAlpha(fill, hovered ? 235 : 190));
         gr.DrawRect(r.x, r.y, r.w, r.h, 1, GdiUtils.setAlpha(edge, hovered ? 230 : 150));
-        gr.FillSolidRect(r.x + 1, r.y + 1, r.w - 2, 1, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), hovered ? 28 : 14));
+        gr.FillSolidRect(r.x + 1, r.y + 1, r.w - 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), hovered ? 28 : 14));
     }
 
     #drawSyncLed(gr, cx, cy, radius, col, syncOn, blinkWhenPaused = false) {
@@ -3907,7 +3995,7 @@ class VolumeKnobController {
         const blinking = blinkWhenPaused && fb.IsPlaying && fb.IsPaused;
         if (!syncOn && !playing && !blinking) {
             const ring = GdiUtils.setAlpha(this.#scaleColour(col, 0.55), 170);
-            gr.FillEllipse(cx - radius, cy - radius, radius * 2, radius * 2, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 150));
+            gr.FillEllipse(cx - radius, cy - radius, radius * 2, radius * 2, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 150));
             gr.DrawEllipse(cx - radius, cy - radius, radius * 2, radius * 2, 1, ring);
             return;
         }
@@ -3922,7 +4010,7 @@ class VolumeKnobController {
         gr.FillEllipse(cx - radius, cy - radius, radius * 2, radius * 2, body);
         if (bright) {
             const hl = Math.max(1, Math.floor(radius / 2));
-            gr.FillEllipse(cx - hl, cy - radius + 1, hl, hl, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 150));
+            gr.FillEllipse(cx - hl, cy - radius + 1, hl, hl, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 150));
         }
     }
 
@@ -3946,7 +4034,6 @@ class VolumeKnobController {
         } catch {}
     }
 
-    // True Zero-Idle: Halt pause blink timer when hidden or button disabled; resume onPaint
     #updatePauseBlink() {
         const shouldBlink = fb.IsPlaying && fb.IsPaused && this.properties.values.showLcdSyncBtn && window.IsVisible;
         if (!shouldBlink) {
@@ -3992,7 +4079,7 @@ class VolumeKnobController {
         if (font) {
             const textX = dotX + dotRadius + GdiUtils.scale(4);
             const textW = r.x + r.w - textX;
-            const textCol = syncOn ? GdiUtils.setAlpha(GdiUtils.colour(225, 230, 235), 230) : GdiUtils.setAlpha(GdiUtils.colour(135, 140, 145), 180);
+            const textCol = syncOn ? GdiUtils.setAlpha(GdiUtils.RGB(225, 230, 235), 230) : GdiUtils.setAlpha(GdiUtils.RGB(135, 140, 145), 180);
             gr.SetTextRenderingHint(4);
             gr.DrawString('LCD', font, textCol, textX, r.y - 1, textW, r.h, 0x11000000 | 0x00000004);
         }
@@ -4088,38 +4175,59 @@ class VolumeKnobController {
     }
 
     onPaint(gr) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE || !window.IsVisible) return;
+        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE || !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
 
-        // Re-evaluate zero-idle pause blink & animation when panel visibility is restored
+        if (this.#wasHidden) {
+            this.#wasHidden = false;
+            this.state.invalidateGeometry();
+            this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
+            VolumeEngine.syncFromFoobar(this.state, this.properties.values, true, false);
+        }
+
         this.#updatePauseBlink();
         if (this.state.dragging || Math.abs(this.state.currentAngle - this.state.targetAngle) >= VolumeConfig.ANGLE_EPSILON) {
             this.state.startAnimation();
         }
 
         this.mainRenderer.draw(gr, window.Width, window.Height, this.state, this.themes, this.properties, this.sceneCache, this.dialRenderer, this.bgRenderer, this.assetManager);
-
         this.drawLcdSyncButton(gr);
 
         if (this.#notifyText && !HudManager.activeSlider) {
             this.#notifyFont ??= gdi.Font('Segoe UI Semibold', GdiUtils.scale(11), 0);
             if (this.#notifyFont) {
                 const boxH = Math.max(20, GdiUtils.scale(24));
-                const boxW = Math.min(window.Width - GdiUtils.scale(20), Math.max(GdiUtils.scale(130), this.#notifyText.length * GdiUtils.scale(7) + GdiUtils.scale(24)));
+                const measured = Math.ceil(gr.MeasureString(this.#notifyText, this.#notifyFont, 0, 0, 10000, 10000).Width);
+                const boxW = Math.min(window.Width - GdiUtils.scale(20), Math.max(GdiUtils.scale(130), measured + GdiUtils.scale(24)));
                 const bx = Math.floor((window.Width - boxW) / 2);
                 const by = window.Height - Math.max(24, GdiUtils.scale(32));
-                gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.colour(0, 0, 0), 190));
+                gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 190));
                 gr.SetTextRenderingHint(4);
-                gr.DrawString(this.#notifyText, this.#notifyFont, GdiUtils.setAlpha(GdiUtils.colour(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
+                gr.DrawString(this.#notifyText, this.#notifyFont, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
             }
         }
     }
 
     onSize() {
         if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
-        if (this.state.geometryCache.width !== window.Width || this.state.geometryCache.height !== window.Height) {
+        const w = window.Width, h = window.Height;
+        if (w <= 0 || h <= 0) {
+            this.#wasHidden = true;
+            this.state.stopAnimation();
+            if (this.#pauseTimer) { window.ClearInterval(this.#pauseTimer); this.#pauseTimer = null; }
+            return;
+        }
+
+        if (this.state.geometryCache.width !== w || this.state.geometryCache.height !== h) {
             this.state.invalidateGeometry();
             this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
             this.state.requestRepaint();
+        }
+    }
+
+    onFocus(isFocused) {
+        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
+        if (isFocused) {
+            window.Repaint();
         }
     }
 
@@ -4152,12 +4260,6 @@ class VolumeKnobController {
         if (this.#panelState === VolumeConstants.LIFECYCLE.LIVE && !this.state.dragging) {
             VolumeEngine.syncFromFoobar(this.state, this.properties.values);
         }
-    }
-
-    onPlaybackStateChange() {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
-        this.#updatePauseBlink();
-        this.repaintLcdBtn();
     }
 
     onMouseLbtnDown(x, y, mask) {
@@ -4372,7 +4474,7 @@ class VolumeKnobController {
 }
 
 // ============================================================================================
-// 17. SMP GLOBAL HOOKS & DISPATCH
+// 18. SMP GLOBAL HOOKS & DISPATCH
 // ============================================================================================
 const app = new VolumeKnobController();
 
@@ -4382,6 +4484,10 @@ function on_paint(gr) {
 
 function on_size() { 
     app.onSize(); 
+}
+
+function on_focus(is_focused) {
+    app.onFocus(is_focused);
 }
 
 function on_colours_changed() { 
@@ -4401,9 +4507,17 @@ function on_playback_new_track() {
     app.onPlaybackStateChange();
 }
 
-function on_playback_starting() { app.onPlaybackStateChange(); }
-function on_playback_pause()    { app.onPlaybackStateChange(); }
-function on_playback_stop(reason) { if (reason !== 2) app.onPlaybackStateChange(); }
+function on_playback_starting() { 
+    app.onPlaybackStateChange(); 
+}
+
+function on_playback_pause() { 
+    app.onPlaybackStateChange(); 
+}
+
+function on_playback_stop(reason) { 
+    if (reason !== 2) app.onPlaybackStateChange(); 
+}
 
 function on_mouse_lbtn_down(x, y, mask) { 
     return app.onMouseLbtnDown(x, y, mask); 
