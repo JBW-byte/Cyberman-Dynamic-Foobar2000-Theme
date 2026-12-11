@@ -142,7 +142,6 @@ Procedural Bezels, CRT ModeMask. Major Rewrite. Bezel and Overlay support. bug f
 | **Right Click** | Open Settings Menu |
 | **Ctrl + Up / Down** | Cycle Bezel / Screen Frames |
 | **Esc** | Dismiss Active HUD Slider |
-
 | **Ctrl + Shift + Up / Down**| Procedural Bezel|
 | **Ctrl + Shift + Left / Right**| Procedural Bezel Colour|
 | **Ctrl + Shift + C**| CRT Mode on/off|
@@ -176,7 +175,6 @@ Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme
 | **Arrow Keys** | Shift Element Positions (during Layout Adjust Mode) |
 | **Ctrl + Up / Down** | Cycle Bezel Frames |
 | **Esc** | Exit Calibration HUD |
-
 | **Ctrl + Shift + Up / Down**| Procedural Bezel|
 | **Ctrl + Shift + Left / Right**| Procedural Bezel Colour|
 | **Ctrl + Shift + C**| CRT Mode on/off|
