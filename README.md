@@ -84,7 +84,7 @@ If your library has missing or incompatible artwork:
 Album Artwork Downloader is a good option for artwork downloads.  
 Added Biography-v1.4.2.mod.46, for artwork that downlaods a cover to your music folder.  
 
-* A **Last.fm API key** is required for some options:
+* A **Last.fm API key** (may be broken now will look into diffrent options) is required for some options:
 
   * [https://www.last.fm/api](https://www.last.fm/api)
 
