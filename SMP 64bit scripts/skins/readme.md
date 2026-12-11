@@ -6,7 +6,9 @@
 ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/led_jbw)
 
-Custom **Spider Monkey Panel / JSplitter scripts** designed for **Foobar2000 v2 64bit** providing animated visuals, album-art driven UI elements, and interactive controls.
+Custom **Spider Monkey Panel / JSplitter scripts** designed for **Foobar2000 v2 64bit** providing animated visuals, album-art driven UI elements, and interactive controls.<br><br> High performance, Focus on low CPU usage and no GPU usage. Effects and bezels/overlays have no performance impact once rendered.
+
+
 
 🖼️ Bezel / Overlay Framing
 Frame your visualizer behind a custom hardware Bezel. Drop any transparent PNG into your profile\skins\overlay folder and select it from the context menu to perfectly mount your meter inside a virtual stereo chassis.
