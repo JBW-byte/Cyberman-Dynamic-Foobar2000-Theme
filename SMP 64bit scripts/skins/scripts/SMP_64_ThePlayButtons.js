@@ -1,7 +1,7 @@
 'use strict';
 
            // ============== AUTHOR L.E.D. ============== \\
-          // ==-== 	  Audio PlayBack Buttons v3.2    ==-== \\
+          // ==-== 	  Audio PlayBack Buttons v3.0    ==-== \\
          // ========== PlayBack and Custom Sets =========== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -18,17 +18,27 @@
 
 window.DefineScript('Playback Buttons Pro', { 
     author: 'L.E.D.', 
-    version: '3.2', 
+    version: '3.0', 
     features: { grab_focus: true } 
 });
 
 if ('DrawMode' in window) window.DrawMode = 0; // 0 = GDI+, 1 = Direct2D
-window.DlgCode = 0x0004; // DLGC_WANTALLKEYS
+if ('DlgCode'  in window) window.DlgCode  = 0x0004; // DLGC_WANTALLKEYS
 
 // ============================================================================================
 // 1. HELPERS, MENU BUILDER, ASYNC LOADER & SETTINGS SCHEMA
 // ============================================================================================
 class GdiUtils {
+    static #dpiScale = (typeof window.DPI === 'number' && window.DPI > 0) ? window.DPI / 96 : 1;
+
+    static get dpiScale() {
+        return this.#dpiScale;
+    }
+
+    static scale(size) {
+        return Math.round(size * this.#dpiScale);
+    }
+
     static clamp(val, min, max) {
         const n = Number(val);
         return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : min;
@@ -43,8 +53,20 @@ class GdiUtils {
         return ((clampedA << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)) >>> 0;
     }
 
+    static setAlpha(col, a) {
+        const clampedA = (a < 0 ? 0 : a > 255 ? 255 : a) & 0xFF;
+        return ((clampedA << 24) | (col & 0x00FFFFFF)) >>> 0;
+    }
+
     static toRGB(color) {
         return [(color >>> 16) & 0xFF, (color >>> 8) & 0xFF, color & 0xFF];
+    }
+
+    static blendWithWhite(col, ratio) {
+        const r = Math.floor(((col >>> 16) & 255) + (255 - ((col >>> 16) & 255)) * ratio);
+        const g = Math.floor(((col >>> 8) & 255) + (255 - ((col >>> 8) & 255)) * ratio);
+        const b = Math.floor((col & 255) + (255 - (col & 255)) * ratio);
+        return this.RGB(r, g, b);
     }
 
     static sanitizePath(str) {
@@ -82,10 +104,22 @@ class GdiUtils {
         try {
             let isLight = true;
             try {
-                const scheme = img.GetColourScheme(1);
+                const scheme = img.GetColourScheme(6);
                 if (Array.isArray(scheme) && scheme.length > 0) {
-                    const [r, g, b] = this.toRGB(scheme[0]);
-                    isLight = (0.299 * r + 0.587 * g + 0.114 * b) >= 128;
+                    let found = false;
+                    for (const c of scheme) {
+                        const a = (c >>> 24) & 0xFF;
+                        if (a > 30) {
+                            const [r, g, b] = this.toRGB(c);
+                            isLight = (0.299 * r + 0.587 * g + 0.114 * b) >= 128;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        const [r, g, b] = this.toRGB(scheme[0]);
+                        isLight = (0.299 * r + 0.587 * g + 0.114 * b) >= 128;
+                    }
                 }
             } catch {}
 
@@ -126,7 +160,7 @@ class GdiUtils {
             if (bmp) { try { bmp.Dispose(); } catch {} }
             return null;
         } finally {
-            if (mask) { try { mask.Dispose(); } catch {} }
+            if (mask)     { try { mask.Dispose(); } catch {} }
             if (inverted) { try { inverted.Dispose(); } catch {} }
         }
     }
@@ -244,6 +278,7 @@ class AsyncImageLoader {
 class SettingsSchema {
     static FIELDS = [
         { key: 'btnSize',       prop: 'Buttons: Size',                                           type: 'int',   def: 128, min: 16, max: 512, group: 'style' },
+        { key: 'buttonOrder',   prop: 'Buttons: Order',                                          type: 'int',   def: 0,   min: 0,  max: 3,   group: 'style' },
         { key: 'paddingGap',    prop: 'Buttons: Padding Gap',                                    type: 'int',   def: 0,   min: 0,  max: 300, group: 'style' },
         { key: 'paddingBorder', prop: 'Buttons: Padding Border',                                 type: 'int',   def: 0,   min: 0,  max: 300, group: 'style' },
         { key: 'alignV',        prop: 'Buttons: Vertical Alignment (0=Top, 1=Middle, 2=Bottom)', type: 'int',   def: 1,   min: 0,  max: 2,   group: 'style' },
@@ -376,7 +411,7 @@ class FontRegistry {
 }
 
 // ============================================================================================
-// 2. PRE-SCALED BUTTON ENTITY (1:1 CACHE ARCHITECTURE)
+// 2. PRE-SCALED BUTTON ENTITY (HARDWARE 1:1 RAW BITMAP ARCHITECTURE)
 // ============================================================================================
 class PlayButton {
     id;
@@ -389,18 +424,16 @@ class PlayButton {
     w = 0;
     h = 0;
 
-    // Master source textures
     #sourceSlots = {
         primary:   { src: null, hoverSrc: null, downSrc: null, normal: null, hover: null, down: null },
         alternate: { src: null, hoverSrc: null, downSrc: null, normal: null, hover: null, down: null }
     };
 
-    // Pre-baked exact 1:1 blit sprites
     #scaledSlots = {
-        primary:           { normal: null, hover: null, down: null },
-        alternate:         { normal: null, hover: null, down: null },
-        fallback:          { normal: null, hover: null, down: null },
-        fallbackAlternate: { normal: null, hover: null, down: null }
+        primary:           { normal: null, hover: null, down: null, rawNormal: null, rawHover: null, rawDown: null },
+        alternate:         { normal: null, hover: null, down: null, rawNormal: null, rawHover: null, rawDown: null },
+        fallback:          { normal: null, hover: null, down: null, rawNormal: null, rawHover: null, rawDown: null },
+        fallbackAlternate: { normal: null, hover: null, down: null, rawNormal: null, rawHover: null, rawDown: null }
     };
 
     constructor(id, baseName, onClick, tipText) {
@@ -413,7 +446,7 @@ class PlayButton {
     #freeScaledSlot(slot) {
         if (!slot) return;
         const disposed = new Set();
-        for (const key of ['normal', 'hover', 'down']) {
+        for (const key of ['normal', 'hover', 'down', 'rawNormal', 'rawHover', 'rawDown']) {
             const bmp = slot[key];
             if (bmp && !disposed.has(bmp)) {
                 disposed.add(bmp);
@@ -459,13 +492,11 @@ class PlayButton {
     #loadSlot(name, slot, controller) {
         this.#freeSourceSlot(slot);
 
-        // 1. Primary source icon
         const primaryPath = controller.getButtonImagePath(name);
         if (primaryPath && utils.IsFile(primaryPath)) {
             try { slot.src = gdi.Image(primaryPath); } catch { slot.src = null; }
         }
 
-        // 2. Scan for dedicated hover assets (_h, _hover, _hot)
         for (const suf of ['_h', '_hover', '_hot']) {
             const hPath = controller.getButtonImagePath(name, suf);
             if (hPath && utils.IsFile(hPath)) {
@@ -474,7 +505,6 @@ class PlayButton {
             }
         }
 
-        // 3. Scan for dedicated down/click assets (_d, _down, _p, _pressed, _click)
         for (const suf of ['_d', '_down', '_p', '_pressed', '_click']) {
             const dPath = controller.getButtonImagePath(name, suf);
             if (dPath && utils.IsFile(dPath)) {
@@ -483,7 +513,6 @@ class PlayButton {
             }
         }
 
-        // 4. Color tinting or raw state assignment
         if (slot.src) {
             if (controller.config.useTint) {
                 slot.normal = GdiUtils.tintImage(slot.src, controller.config.colorNormal) || slot.src;
@@ -511,7 +540,6 @@ class PlayButton {
         this.w = w;
         this.h = h;
 
-        // Re-bake only if bounds changed OR neither primary nor fallback sprites exist yet
         if (boundsChanged || (!this.#scaledSlots.primary.normal && !this.#scaledSlots.fallback.normal)) {
             this.#bakeSprites(controller);
         }
@@ -548,8 +576,8 @@ class PlayButton {
                                 opacity = 255;
                             } else if (key === 'down' && !hasDedicatedDown) {
                                 opacity = 255;
-                                offX = Math.max(1, controller.scale(1));
-                                offY = Math.max(1, controller.scale(1));
+                                offX = Math.max(1, GdiUtils.scale(1));
+                                offY = Math.max(1, GdiUtils.scale(1));
                             }
                         }
 
@@ -566,7 +594,12 @@ class PlayButton {
                     } finally {
                         bmp.ReleaseGraphics(g);
                     }
+
                     destSlot[key] = bmp;
+                    const rawKey = key === 'normal' ? 'rawNormal' : (key === 'hover' ? 'rawHover' : 'rawDown');
+                    if (typeof bmp.CreateRawBitmap === 'function') {
+                        try { destSlot[rawKey] = bmp.CreateRawBitmap(); } catch {}
+                    }
                 } catch {
                     if (bmp) { try { bmp.Dispose(); } catch {} }
                     destSlot[key] = null;
@@ -625,12 +658,16 @@ class PlayButton {
                     const g = bmp.GetGraphics();
                     try {
                         g.SetTextRenderingHint(4);
-                        const off = (key === 'down') ? Math.max(1, controller.scale(1)) : 0;
+                        const off = (key === 'down') ? Math.max(1, GdiUtils.scale(1)) : 0;
                         g.DrawString(glyphChar, font, colors[key], off, off, this.w, this.h, 0x11000000);
                     } finally {
                         bmp.ReleaseGraphics(g);
                     }
                     destSlot[key] = bmp;
+                    const rawKey = key === 'normal' ? 'rawNormal' : (key === 'hover' ? 'rawHover' : 'rawDown');
+                    if (typeof bmp.CreateRawBitmap === 'function') {
+                        try { destSlot[rawKey] = bmp.CreateRawBitmap(); } catch {}
+                    }
                 } catch {
                     if (bmp) { try { bmp.Dispose(); } catch {} }
                     destSlot[key] = null;
@@ -659,14 +696,20 @@ class PlayButton {
         }
 
         let bakedImg = slot[this.state] || slot.normal;
+        let rawKey = this.state === 'hover' ? 'rawHover' : (this.state === 'down' ? 'rawDown' : 'rawNormal');
+        let rawImg = slot[rawKey] || slot.rawNormal;
+
         if (!bakedImg) {
             const fbSlot = (this.id === 'play' && isPlaying && this.#scaledSlots.fallbackAlternate.normal)
                 ? this.#scaledSlots.fallbackAlternate
                 : this.#scaledSlots.fallback;
             bakedImg = fbSlot[this.state] || fbSlot.normal;
+            rawImg = fbSlot[rawKey] || fbSlot.rawNormal;
         }
 
-        if (bakedImg && bakedImg.Width > 0 && bakedImg.Height > 0) {
+        if (rawImg && typeof gr.GdiAlphaBlend === 'function') {
+            gr.GdiAlphaBlend(rawImg, this.x, this.y, this.w, this.h, 0, 0, this.w, this.h, 255);
+        } else if (bakedImg && bakedImg.Width > 0 && bakedImg.Height > 0) {
             gr.DrawImage(bakedImg, this.x, this.y, this.w, this.h, 0, 0, this.w, this.h, 0, 255);
         }
     }
@@ -683,10 +726,17 @@ class PlayButtonsController {
     static ALIGN        = { TOP: 0, MIDDLE: 1, BOTTOM: 2, LEFT: 0, CENTER: 1, RIGHT: 2 };
     static EXTENSIONS   = ['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp'];
 
+    static BUTTON_ORDERS = [
+        { id: 0, label: 'Stop \u2022 Play \u2022 Prev \u2022 Next (Classic)', order: ['stop', 'play', 'previous', 'next'] },
+        { id: 1, label: 'Prev \u2022 Play \u2022 Stop \u2022 Next (Standard)', order: ['previous', 'play', 'stop', 'next'] },
+        { id: 2, label: 'Prev \u2022 Play \u2022 Next \u2022 Stop (Media)',    order: ['previous', 'play', 'next', 'stop'] },
+        { id: 3, label: 'Stop \u2022 Prev \u2022 Play \u2022 Next (Studio)',   order: ['stop', 'previous', 'play', 'next'] }
+    ];
+
     static DEFAULTS = SettingsSchema.defaults();
 
     #lifecycle   = PlayButtonsController.LIFECYCLE.BOOT;
-    #dpiScale    = 1;
+    #wasHidden   = false;
     #profileBase = '';
     buttonsBaseDir = '';
 
@@ -699,10 +749,12 @@ class PlayButtonsController {
     #bezelLoadToken    = 0;
     #bezelBmp          = null;
     #bezelLayerBmp     = null;
+    #bezelLayerRawBmp  = null;
     #cachedBezelImages = null;
     #cachedBezelFolder = null;
     #cachedStyles      = null;
 
+    #initTimer     = null;
     #notifyText    = '';
     #notifyTimeout = null;
     #notifyFont    = null;
@@ -715,9 +767,6 @@ class PlayButtonsController {
     config = { ...PlayButtonsController.DEFAULTS };
 
     constructor() {
-        const sysDpi = (typeof window.DPI === 'number' && window.DPI > 0) ? window.DPI : 96;
-        this.#dpiScale = sysDpi / 96;
-
         let p = fb.ProfilePath || '';
         if (p && !p.endsWith('\\') && !p.endsWith('/')) p += '\\';
         this.#profileBase = p;
@@ -729,7 +778,7 @@ class PlayButtonsController {
     }
 
     scale(size) {
-        return Math.round(size * this.#dpiScale);
+        return GdiUtils.scale(size);
     }
 
     init() {
@@ -740,7 +789,8 @@ class PlayButtonsController {
         this.buildLayout(window.Width, window.Height);
         window.Repaint();
 
-        window.SetTimeout(() => {
+        this.#initTimer = window.SetTimeout(() => {
+            this.#initTimer = null;
             if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN) return;
             this.buildLayout(window.Width, window.Height);
             window.Repaint();
@@ -812,14 +862,18 @@ class PlayButtonsController {
     }
 
     #resolveButtonsBaseDir() {
+        const ensureSlash = (p) => (typeof p === 'string' && p) ? ((p.endsWith('\\') || p.endsWith('/')) ? p : `${p}\\`) : '';
+        const foobarBase = ensureSlash(fb.FoobarPath);
+        const compBase   = ensureSlash(fb.ComponentPath);
+
         const rawCandidates = [
             `${this.#profileBase}buttons\\`,
             `${this.#profileBase}profile\\buttons\\`,
-            (typeof fb.FoobarPath === 'string' && fb.FoobarPath ? `${fb.FoobarPath}profile\\buttons\\` : ''),
-            (typeof fb.FoobarPath === 'string' && fb.FoobarPath ? `${fb.FoobarPath}buttons\\` : ''),
-            `${fb.ComponentPath}samples\\complete\\images\\profile\\buttons\\`,
-            `${fb.ComponentPath}samples\\complete\\images\\buttons\\`,
-            `${fb.ComponentPath}samples\\complete\\images\\`
+            (foobarBase ? `${foobarBase}profile\\buttons\\` : ''),
+            (foobarBase ? `${foobarBase}buttons\\` : ''),
+            (compBase ? `${compBase}samples\\complete\\images\\profile\\buttons\\` : ''),
+            (compBase ? `${compBase}samples\\complete\\images\\buttons\\` : ''),
+            (compBase ? `${compBase}samples\\complete\\images\\` : '')
         ].filter(Boolean);
 
         for (let dir of rawCandidates) {
@@ -1021,15 +1075,18 @@ class PlayButtonsController {
             else                                                               { x = Math.max(availX, availX + availW - totalW); }
         }
 
-        this.#items[0].updateBounds(x,                   y, bsW, bsH, this);
-        this.#items[1].updateBounds(x + (bsW + gap),     y, bsW, bsH, this);
-        this.#items[2].updateBounds(x + (bsW + gap) * 2, y, bsW, bsH, this);
-        this.#items[3].updateBounds(x + (bsW + gap) * 3, y, bsW, bsH, this);
+        const orderDef = PlayButtonsController.BUTTON_ORDERS[this.config.buttonOrder] || PlayButtonsController.BUTTON_ORDERS[0];
+        const orderedItems = orderDef.order.map(id => this.#items.find(b => b.id === id)).filter(Boolean);
+
+        for (let i = 0; i < orderedItems.length; i++) {
+            orderedItems[i].updateBounds(x + (bsW + gap) * i, y, bsW, bsH, this);
+        }
 
         this.#rebuildBezelLayer(ww, wh);
     }
 
     updatePlayState() {
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
         const isPlaying = fb.IsPlaying && !fb.IsPaused;
         if (this.#lastPlayingState === isPlaying) return;
         this.#lastPlayingState = isPlaying;
@@ -1153,6 +1210,10 @@ class PlayButtonsController {
     }
 
     #rebuildBezelLayer(w, h) {
+        if (this.#bezelLayerRawBmp) {
+            try { this.#bezelLayerRawBmp.Dispose(); } catch {}
+            this.#bezelLayerRawBmp = null;
+        }
         if (this.#bezelLayerBmp) {
             try { this.#bezelLayerBmp.Dispose(); } catch {}
             this.#bezelLayerBmp = null;
@@ -1164,15 +1225,19 @@ class PlayButtonsController {
             bmp = gdi.CreateImage(w, h);
             const g = bmp.GetGraphics();
             try {
-                g.SetInterpolationMode(2);
+                g.SetInterpolationMode(7);
                 g.DrawImage(this.#bezelBmp, 0, 0, w, h, 0, 0, this.#bezelBmp.Width, this.#bezelBmp.Height);
             } finally {
                 bmp.ReleaseGraphics(g);
             }
             this.#bezelLayerBmp = bmp;
+            if (typeof this.#bezelLayerBmp.CreateRawBitmap === 'function') {
+                try { this.#bezelLayerRawBmp = this.#bezelLayerBmp.CreateRawBitmap(); } catch {}
+            }
         } catch {
             if (bmp) { try { bmp.Dispose(); } catch {} }
             this.#bezelLayerBmp = null;
+            this.#bezelLayerRawBmp = null;
         }
     }
 
@@ -1262,12 +1327,12 @@ class PlayButtonsController {
         window.Repaint();
     }
 
-    #requestSaveSlider(group) {
+    #requestSaveSlider() {
         if (this.#saveTimeout) window.ClearTimeout(this.#saveTimeout);
         this.#saveTimeout = window.SetTimeout(() => {
             this.#saveTimeout = null;
-            if (group === 'style') this.saveStyleConfig(this.config.buttonStyle);
-            else this.saveBezelConfig();
+            this.saveStyleConfig(this.config.buttonStyle);
+            this.saveBezelConfig();
         }, 250);
     }
 
@@ -1276,7 +1341,7 @@ class PlayButtonsController {
         if (!meta) return;
         const clamped = SettingsSchema.setField(this.config, meta.key, GdiUtils.clamp(val, meta.min, meta.max));
         this.config[meta.key] = clamped;
-        this.#requestSaveSlider(meta.group);
+        this.#requestSaveSlider();
         this.buildLayout(window.Width, window.Height);
         window.Repaint();
     }
@@ -1322,8 +1387,25 @@ class PlayButtonsController {
         }
     }
 
+    onSize() {
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+        if (window.Width <= 0 || window.Height <= 0) {
+            this.#wasHidden = true;
+            return;
+        }
+        this.#wasHidden = false;
+        this.buildLayout(window.Width, window.Height);
+        window.Repaint();
+    }
+
     onPaint(gr) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE || !gr || window.Width <= 0 || window.Height <= 0) return;
+        if (!window.IsVisible) return;
+
+        if (this.#wasHidden) {
+            this.#wasHidden = false;
+            this.buildLayout(window.Width, window.Height);
+        }
 
         if (this.config.useBgColor) {
             gr.FillSolidRect(0, 0, window.Width, window.Height, this.config.bgColor);
@@ -1333,8 +1415,12 @@ class PlayButtonsController {
 
         for (const item of this.#items) item.draw(gr);
 
-        if (this.config.bezelEnabled && this.#bezelLayerBmp) {
-            gr.DrawImage(this.#bezelLayerBmp, 0, 0, window.Width, window.Height, 0, 0, window.Width, window.Height, 0, 255);
+        if (this.config.bezelEnabled) {
+            if (this.#bezelLayerRawBmp && typeof gr.GdiAlphaBlend === 'function') {
+                gr.GdiAlphaBlend(this.#bezelLayerRawBmp, 0, 0, window.Width, window.Height, 0, 0, window.Width, window.Height, 255);
+            } else if (this.#bezelLayerBmp) {
+                gr.DrawImage(this.#bezelLayerBmp, 0, 0, window.Width, window.Height, 0, 0, window.Width, window.Height, 0, 255);
+            }
         }
 
         if (this.#sliderTarget) {
@@ -1343,7 +1429,8 @@ class PlayButtonsController {
             this.#notifyFont ??= gdi.Font('Segoe UI Semibold', this.scale(11), 0);
             if (this.#notifyFont) {
                 const boxH = Math.max(20, this.scale(24));
-                const boxW = Math.min(window.Width - this.scale(20), Math.max(this.scale(130), this.#notifyText.length * this.scale(7) + this.scale(24)));
+                const measured = Math.ceil(gr.MeasureString(this.#notifyText, this.#notifyFont, 0, 0, 10000, 10000).Width);
+                const boxW = Math.min(window.Width - this.scale(20), Math.max(this.scale(130), measured + this.scale(24)));
                 const bx = Math.floor((window.Width - boxW) / 2);
                 const by = window.Height - Math.max(22, this.scale(30));
                 gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.RGBA(0, 0, 0, 190));
@@ -1432,6 +1519,13 @@ class PlayButtonsController {
         if (needsRepaint) this.setTooltipText('');
     }
 
+    onFocus(isFocused) {
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+        if (isFocused) {
+            window.Repaint();
+        }
+    }
+
     onKeyDown(vkey) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return false;
         if (vkey === 0x1B && this.#sliderTarget) {
@@ -1452,12 +1546,14 @@ class PlayButtonsController {
     }
 
     onColoursChanged() {
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
         for (const item of this.#items) item.invalidateScaledCache();
         this.buildLayout(window.Width, window.Height);
         window.Repaint();
     }
 
     onFontChanged() {
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
         if (this.#notifyFont?.Dispose) {
             try { this.#notifyFont.Dispose(); } catch {}
         }
@@ -1473,7 +1569,7 @@ class PlayButtonsController {
         window.Repaint();
     }
 	
-	loadPreset(slot) {
+    loadPreset(slot) {
         if (slot < 1 || slot > 3) return;
         const raw = window.GetProperty(`Buttons: Preset${slot}`, null);
         if (!raw) return;
@@ -1616,6 +1712,15 @@ class PlayButtonsController {
                 }
             });
 
+            appearM.addSubMenu('Button Order', (ordM) => {
+                PlayButtonsController.BUTTON_ORDERS.forEach((bo) => {
+                    ordM.addItem(bo.label, () => {
+                        SettingsSchema.setField(cfg, 'buttonOrder', bo.id);
+                        commitStyle();
+                    }, { radio: cfg.buttonOrder === bo.id });
+                });
+            });
+
             appearM.addSubMenu('Button Size', (s) => {
                 const presets = [
                     [PlayButtonsController.SIZE_PRESETS.SMALL,  `Small (${PlayButtonsController.SIZE_PRESETS.SMALL}px)`],
@@ -1648,7 +1753,7 @@ class PlayButtonsController {
 
             appearM.addSeparator();
 
-            appearM.addSubMenu('Colours & Tint', (col) => {
+            appearM.addSubMenu('Colours && Tint', (col) => {
                 const pickColor = (key) => {
                     const picked = utils.ColourPicker(window.ID, cfg[key]);
                     if (picked !== -1) {
@@ -1772,7 +1877,7 @@ class PlayButtonsController {
                 this.#saveCoreProperties();
                 commitStyle(true);
             });
-            maintM.addItem('Factory Reset (All Styles & Overlays)...', () => {
+            maintM.addItem('Factory Reset (All Styles && Overlays)...', () => {
                 const confirm = GdiUtils.prompt('Type YES to perform a factory reset (resets all styles, button sets, presets, and overlays):', 'Confirm Factory Reset', '');
                 if (confirm?.toUpperCase() === 'YES') {
                     const allStyles = this.scanButtonStyles(true);
@@ -1807,6 +1912,10 @@ class PlayButtonsController {
         this.#lifecycle = PlayButtonsController.LIFECYCLE.SHUTDOWN;
         this.#bezelLoadToken++;
         this.#imgLoader.clear();
+        if (this.#initTimer) {
+            window.ClearTimeout(this.#initTimer);
+            this.#initTimer = null;
+        }
         if (this.#notifyTimeout) window.ClearTimeout(this.#notifyTimeout);
         if (this.#saveTimeout) {
             window.ClearTimeout(this.#saveTimeout);
@@ -1815,8 +1924,9 @@ class PlayButtonsController {
             this.saveBezelConfig();
         }
         this.clearButtons();
-        if (this.#bezelBmp)      { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
-        if (this.#bezelLayerBmp) { try { this.#bezelLayerBmp.Dispose(); } catch {} this.#bezelLayerBmp = null; }
+        if (this.#bezelBmp)         { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
+        if (this.#bezelLayerRawBmp) { try { this.#bezelLayerRawBmp.Dispose(); } catch {} this.#bezelLayerRawBmp = null; }
+        if (this.#bezelLayerBmp)    { try { this.#bezelLayerBmp.Dispose(); } catch {} this.#bezelLayerBmp = null; }
         this.fonts.clear();
         if (this.#notifyFont?.Dispose) {
             try { this.#notifyFont.Dispose(); } catch {}
@@ -1837,12 +1947,15 @@ class PlayButtonsController {
 const app = new PlayButtonsController();
 
 function on_size() {
-    app.buildLayout(window.Width, window.Height);
-    window.Repaint();
+    app.onSize();
 }
 
 function on_paint(gr) {
     app.onPaint(gr);
+}
+
+function on_focus(is_focused) {
+    app.onFocus(is_focused);
 }
 
 function on_playback_new_track() {
