@@ -44,10 +44,10 @@ For portable mode the files go in Foobar2000\Profile\Skins<br> For non portable 
 Procedural bezels and CRT Mode, bug fix's 11 Dec. Menu update and fixs 02 Dec. Folder paths default to Profile folder, not full paths, 29 Nov. Added visual slider for all border and padding options 28 Nov 2026. Major rewrite 28 Sep 2026, Bezel and Overlay options.
 
 <details>
-<summary><strong>DiscSpin</strong> — Updated 11 Dec 2026 v6.2</summary>
+<summary><strong>DiscSpin</strong> — Updated 19 Dec 2026 v6.3</summary>
 
 ### Update Overview
-Procedural Bezels, CRT ModeMask. extra artwork not needed now, in engine mask and disc. v6.2
+Procedural Bezels, CRT ModeMask. extra artwork not needed now, in engine mask and disc.
 
 ### Features
 
@@ -78,7 +78,7 @@ Procedural Bezels, CRT ModeMask. extra artwork not needed now, in engine mask an
 
 
 <details>
-<summary><strong>VolumeKnob</strong> — Updated 11 Dec 2026 v5.4</summary>
+<summary><strong>VolumeKnob</strong> — Updated 19 Dec 2026 v5.5</summary>
 
 ### Update Overview
 Fixed lit marks. Custom Themes and json save, Major update to themes. Added theme changer/sync button for lcd timerpro and peakmeter, also functions as a play indicator.
@@ -112,7 +112,7 @@ Place your custom images in the scripts/VolumeKnob folder.
 </details>
 
 <details>
-<summary><strong>PanelArt</strong> — Updated 11 Dec 2026 v5.4</summary>
+<summary><strong>PanelArt</strong> — Updated 19 Dec 2026 v5.5</summary>
 
 ### Update Overview
 Procedural Bezels, CRT ModeMask. Major Rewrite. Bezel and Overlay support. bug fix
@@ -149,7 +149,7 @@ Procedural Bezels, CRT ModeMask. Major Rewrite. Bezel and Overlay support. bug f
 </details>
 
 <details>
-<summary><strong>LCD TimerPro</strong> — Updated 11 Dec 2026 v3.1</summary>
+<summary><strong>LCD TimerPro</strong> — Updated 19 Dec 2026 v3.2</summary>
 
 ### Update Overview
 Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
@@ -182,7 +182,7 @@ Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme
 </details>
 
 <details>
-<summary><strong>LCD Peakmeter</strong> — Updated 11 Dec 2026 V3.0</summary>
+<summary><strong>LCD Peakmeter</strong> — Updated 19 Dec 2026 V3.1</summary>
 
 ### Update Overview
 Procedural Bezels, CRT Mode. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
@@ -210,7 +210,7 @@ Using SMP to do this causes the memory to grow and shrink a little, its not a bu
 </details>
 
 <details>
-<summary><strong>The Play Buttons</strong> — Updated 11 Dec 2026 V3.0</summary>
+<summary><strong>The Play Buttons</strong> — Updated 19 Dec 2026 V3.1</summary>
 
 bug fix's
 
