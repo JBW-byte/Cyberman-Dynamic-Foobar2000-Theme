@@ -1,7 +1,7 @@
 'use strict';
 
            // ============== AUTHOR L.E.D. ============== \\
-          // ==-== 	  Audio PlayBack Buttons v3.0    ==-== \\
+          // ==-== 	  Audio PlayBack Buttons v3.1    ==-== \\
          // ========== PlayBack and Custom Sets =========== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('Playback Buttons Pro', { 
     author: 'L.E.D.', 
-    version: '3.0', 
+    version: '3.1', 
     features: { grab_focus: true } 
 });
 
@@ -30,6 +30,12 @@ if ('DlgCode'  in window) window.DlgCode  = 0x0004; // DLGC_WANTALLKEYS
 // ============================================================================================
 class GdiUtils {
     static #dpiScale = (typeof window.DPI === 'number' && window.DPI > 0) ? window.DPI / 96 : 1;
+
+    static refreshDpi() {
+        const prev = this.#dpiScale;
+        this.#dpiScale = (typeof window.DPI === 'number' && window.DPI > 0) ? window.DPI / 96 : 1;
+        return Math.abs(this.#dpiScale - prev) > 0.001;
+    }
 
     static get dpiScale() {
         return this.#dpiScale;
@@ -45,17 +51,23 @@ class GdiUtils {
     }
 
     static RGB(r, g, b) {
-        return (0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)) >>> 0;
+        const cr = (r < 0 ? 0 : r > 255 ? 255 : r) & 0xFF;
+        const cg = (g < 0 ? 0 : g > 255 ? 255 : g) & 0xFF;
+        const cb = (b < 0 ? 0 : b > 255 ? 255 : b) & 0xFF;
+        return (0xFF000000 | (cr << 16) | (cg << 8) | cb) >>> 0;
     }
 
     static RGBA(r, g, b, a) {
-        const clampedA = (a < 0 ? 0 : a > 255 ? 255 : a) & 0xFF;
-        return ((clampedA << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)) >>> 0;
+        const cr = (r < 0 ? 0 : r > 255 ? 255 : r) & 0xFF;
+        const cg = (g < 0 ? 0 : g > 255 ? 255 : g) & 0xFF;
+        const cb = (b < 0 ? 0 : b > 255 ? 255 : b) & 0xFF;
+        const ca = (a < 0 ? 0 : a > 255 ? 255 : a) & 0xFF;
+        return ((ca << 24) | (cr << 16) | (cg << 8) | cb) >>> 0;
     }
 
     static setAlpha(col, a) {
-        const clampedA = (a < 0 ? 0 : a > 255 ? 255 : a) & 0xFF;
-        return ((clampedA << 24) | (col & 0x00FFFFFF)) >>> 0;
+        const ca = (a < 0 ? 0 : a > 255 ? 255 : a) & 0xFF;
+        return ((ca << 24) | (col & 0x00FFFFFF)) >>> 0;
     }
 
     static toRGB(color) {
@@ -63,9 +75,10 @@ class GdiUtils {
     }
 
     static blendWithWhite(col, ratio) {
-        const r = Math.floor(((col >>> 16) & 255) + (255 - ((col >>> 16) & 255)) * ratio);
-        const g = Math.floor(((col >>> 8) & 255) + (255 - ((col >>> 8) & 255)) * ratio);
-        const b = Math.floor((col & 255) + (255 - (col & 255)) * ratio);
+        const t = this.clamp(ratio, 0, 1);
+        const r = Math.floor(((col >>> 16) & 255) + (255 - ((col >>> 16) & 255)) * t);
+        const g = Math.floor(((col >>> 8) & 255) + (255 - ((col >>> 8) & 255)) * t);
+        const b = Math.floor((col & 255) + (255 - (col & 255)) * t);
         return this.RGB(r, g, b);
     }
 
@@ -82,7 +95,7 @@ class GdiUtils {
     }
 
     static escapeMenuLabel(str) {
-        return String(str ?? '').replace(/&/g, '&&');
+        return String(str ?? '').replace(/(?<!&)&(?!&)/g, '&&');
     }
 
     static prompt(promptText, titleText, defaultVal) {
@@ -101,23 +114,34 @@ class GdiUtils {
         let bmp = null;
         let mask = null;
         let inverted = null;
+        let mg = null;
+        let g = null;
+        let failed = false;
+
         try {
             let isLight = true;
             try {
-                const scheme = img.GetColourScheme(6);
-                if (Array.isArray(scheme) && scheme.length > 0) {
-                    let found = false;
-                    for (const c of scheme) {
-                        const a = (c >>> 24) & 0xFF;
-                        if (a > 30) {
-                            const [r, g, b] = this.toRGB(c);
-                            isLight = (0.299 * r + 0.587 * g + 0.114 * b) >= 128;
-                            found = true;
-                            break;
+                if (typeof img.GetColourSchemeJSON === 'function') {
+                    const parsed = JSON.parse(img.GetColourSchemeJSON(6));
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        let weightSum = 0;
+                        let lumSum = 0;
+                        for (const entry of parsed) {
+                            const col = Number(entry?.col);
+                            const freq = Number(entry?.freq) || 1;
+                            if (!Number.isFinite(col)) continue;
+                            const [r, g, b] = this.toRGB(col >>> 0);
+                            lumSum += (0.299 * r + 0.587 * g + 0.114 * b) * freq;
+                            weightSum += freq;
+                        }
+                        if (weightSum > 0) {
+                            isLight = (lumSum / weightSum) >= 128;
                         }
                     }
-                    if (!found) {
-                        const [r, g, b] = this.toRGB(scheme[0]);
+                } else {
+                    const scheme = img.GetColourScheme(6);
+                    if (Array.isArray(scheme) && scheme.length > 0) {
+                        const [r, g, b] = this.toRGB(scheme[0] >>> 0);
                         isLight = (0.299 * r + 0.587 * g + 0.114 * b) >= 128;
                     }
                 }
@@ -137,32 +161,39 @@ class GdiUtils {
             }
 
             mask = gdi.CreateImage(w, h);
-            const mg = mask.GetGraphics();
-            try {
-                mg.FillSolidRect(0, 0, w, h, this.RGB(255, 255, 255));
-                mg.SetInterpolationMode(7);
-                mg.DrawImage(maskSrc, 0, 0, w, h, 0, 0, w, h, 0, 255);
-            } finally {
-                mask.ReleaseGraphics(mg);
-            }
+            if (!mask) throw new Error('Unable to create mask bitmap');
+            mg = mask.GetGraphics();
+            if (!mg) throw new Error('Unable to obtain mask graphics');
+
+            mg.FillSolidRect(0, 0, w, h, this.RGB(255, 255, 255));
+            mg.SetInterpolationMode(7);
+            mg.DrawImage(maskSrc, 0, 0, w, h, 0, 0, w, h, 0, 255);
+            mask.ReleaseGraphics(mg);
+            mg = null;
 
             bmp = gdi.CreateImage(w, h);
-            const g = bmp.GetGraphics();
-            try {
-                const rgb = this.toRGB(tintColour);
-                g.FillSolidRect(0, 0, w, h, this.RGBA(rgb[0], rgb[1], rgb[2], 255));
-            } finally {
-                bmp.ReleaseGraphics(g);
-            }
+            if (!bmp) throw new Error('Unable to create tinted bitmap');
+            g = bmp.GetGraphics();
+            if (!g) throw new Error('Unable to obtain tinted graphics');
+
+            const rgb = this.toRGB(tintColour);
+            g.FillSolidRect(0, 0, w, h, this.RGBA(rgb[0], rgb[1], rgb[2], 255));
+            bmp.ReleaseGraphics(g);
+            g = null;
+
             bmp.ApplyMask(mask);
-            return bmp;
         } catch {
-            if (bmp) { try { bmp.Dispose(); } catch {} }
-            return null;
+            failed = true;
         } finally {
-            if (mask)     { try { mask.Dispose(); } catch {} }
-            if (inverted) { try { inverted.Dispose(); } catch {} }
+            if (mg && mask) { try { mask.ReleaseGraphics(mg); } catch {} mg = null; }
+            if (g && bmp)   { try { bmp.ReleaseGraphics(g); }   catch {} g = null; }
+            if (mask)       { try { mask.Dispose(); }           catch {} mask = null; }
+            if (inverted)   { try { inverted.Dispose(); }       catch {} inverted = null; }
         }
+
+        if (!failed && bmp) return bmp;
+        if (bmp) { try { bmp.Dispose(); } catch {} }
+        return null;
     }
 }
 
@@ -186,11 +217,22 @@ class MenuBuilder {
 
     addItem(label, callback, opts = {}) {
         const id = this.#state.nextId++;
-        const flags = opts.disabled ? 0x0001 : 0;
-        this.#menu.AppendMenuItem(flags, id, label);
-        if (opts.checked || opts.radio) {
+        let flags = opts.disabled ? 0x0001 : 0;
+
+        // Normal checked items use a checkbox tick (MF_CHECKED: 0x0008)
+        if (opts.checked) flags |= 0x0008;
+
+        this.#menu.AppendMenuItem(
+            flags,
+            id,
+            GdiUtils.escapeMenuLabel(label)
+        );
+
+        // Only radio items use the mutual-exclusion bullet
+        if (opts.radio) {
             this.#menu.CheckMenuRadioItem(id, id, id);
         }
+
         if (typeof callback === 'function') {
             this.#state.callbacks.set(id, callback);
         }
@@ -205,7 +247,11 @@ class MenuBuilder {
     addSubMenu(title, buildFn, disabled = false) {
         const sub = new MenuBuilder(this.#state);
         buildFn(sub);
-        sub.#menu.AppendTo(this.#menu, disabled ? 0x0001 : 0, title);
+        sub.#menu.AppendTo(
+            this.#menu,
+            disabled ? 0x0001 : 0,
+            GdiUtils.escapeMenuLabel(title)
+        );
         return this;
     }
 
@@ -318,13 +364,26 @@ class SettingsSchema {
         switch (f.type) {
             case 'bool':
                 if (typeof raw === 'boolean') return raw;
-                if (typeof raw === 'string') return raw !== 'false' && raw !== '0' && raw !== '';
+                if (typeof raw === 'string') {
+                    const value = raw.trim().toLowerCase();
+                    if (['false', '0', 'no', 'off', ''].includes(value)) return false;
+                    if (['true', '1', 'yes', 'on'].includes(value)) return true;
+                    return fallback;
+                }
+                if (typeof raw === 'number') {
+                    return raw !== 0 && Number.isFinite(raw);
+                }
                 return Boolean(raw);
             case 'int': {
-                const n = parseInt(raw, 10);
-                return Number.isNaN(n) ? fallback : GdiUtils.clamp(n, f.min, f.max);
+                if (typeof raw === 'boolean') return fallback;
+                if (typeof raw === 'string' && raw.trim() === '') return fallback;
+                const n = Number(raw);
+                if (!Number.isFinite(n)) return fallback;
+                return GdiUtils.clamp(Math.round(n), f.min, f.max);
             }
             case 'color': {
+                if (typeof raw === 'boolean') return fallback;
+                if (typeof raw === 'string' && raw.trim() === '') return fallback;
                 const n = Number(raw);
                 return Number.isFinite(n) ? (n >>> 0) : fallback;
             }
@@ -386,6 +445,11 @@ class SettingsSchema {
 
 class FontRegistry {
     #cache = new Map();
+    #maxSize;
+
+    constructor(maxSize = 60) {
+        this.#maxSize = maxSize;
+    }
 
     get(name, size, style = 0) {
         const s = Math.max(4, Math.round(size));
@@ -393,9 +457,23 @@ class FontRegistry {
         const key = `${fontName}_${s}_${style}`;
 
         let f = this.#cache.get(key);
-        if (!f) {
-            try { f = gdi.Font(fontName, s, style); } catch { f = null; }
-            if (f) this.#cache.set(key, f);
+        if (f) {
+            this.#cache.delete(key);
+            this.#cache.set(key, f);
+            return f;
+        }
+
+        try { f = gdi.Font(fontName, s, style); } catch { f = null; }
+        if (f) {
+            this.#cache.set(key, f);
+            if (this.#cache.size > this.#maxSize) {
+                const oldestKey = this.#cache.keys().next().value;
+                const oldestFont = this.#cache.get(oldestKey);
+                if (oldestFont && typeof oldestFont.Dispose === 'function') {
+                    try { oldestFont.Dispose(); } catch {}
+                }
+                this.#cache.delete(oldestKey);
+            }
         }
         return f;
     }
@@ -559,50 +637,62 @@ class PlayButton {
                 let srcBmp = srcSlot[key] || srcSlot.normal || srcSlot.src;
                 if (!srcBmp) continue;
 
-                let bmp = null;
+                let bmp = null, g = null, failed = false;
                 try {
                     bmp = gdi.CreateImage(this.w, this.h);
-                    const g = bmp.GetGraphics();
-                    try {
-                        g.SetInterpolationMode(7);
+                    if (!bmp) throw new Error('Unable to create button sprite bitmap');
+                    g = bmp.GetGraphics();
+                    if (!g) throw new Error('Unable to obtain button graphics');
 
-                        let opacity = 255;
-                        let offX = 0, offY = 0;
+                    g.SetInterpolationMode(7);
 
-                        if (!controller.config.useTint) {
-                            if (key === 'normal' && !hasDedicatedHover) {
-                                opacity = 215;
-                            } else if (key === 'hover') {
-                                opacity = 255;
-                            } else if (key === 'down' && !hasDedicatedDown) {
-                                opacity = 255;
-                                offX = Math.max(1, GdiUtils.scale(1));
-                                offY = Math.max(1, GdiUtils.scale(1));
-                            }
+                    let opacity = 255;
+                    let offX = 0, offY = 0;
+
+                    if (!controller.config.useTint) {
+                        if (key === 'normal' && !hasDedicatedHover) {
+                            opacity = 215;
+                        } else if (key === 'hover') {
+                            opacity = 255;
+                        } else if (key === 'down' && !hasDedicatedDown) {
+                            opacity = 255;
+                            offX = Math.max(1, GdiUtils.scale(1));
+                            offY = Math.max(1, GdiUtils.scale(1));
                         }
-
-                        if (controller.config.stretchFill) {
-                            g.DrawImage(srcBmp, offX, offY, this.w, this.h, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
-                        } else {
-                            const s = Math.min(this.w / srcBmp.Width, this.h / srcBmp.Height);
-                            const dw = Math.max(1, Math.floor(srcBmp.Width * s));
-                            const dh = Math.max(1, Math.floor(srcBmp.Height * s));
-                            const dx = Math.round((this.w - dw) / 2) + offX;
-                            const dy = Math.round((this.h - dh) / 2) + offY;
-                            g.DrawImage(srcBmp, dx, dy, dw, dh, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
-                        }
-                    } finally {
-                        bmp.ReleaseGraphics(g);
                     }
 
+                    if (controller.config.stretchFill) {
+                        g.DrawImage(srcBmp, offX, offY, this.w, this.h, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
+                    } else {
+                        const s = Math.min(this.w / srcBmp.Width, this.h / srcBmp.Height);
+                        const dw = Math.max(1, Math.floor(srcBmp.Width * s));
+                        const dh = Math.max(1, Math.floor(srcBmp.Height * s));
+                        const dx = Math.round((this.w - dw) / 2) + offX;
+                        const dy = Math.round((this.h - dh) / 2) + offY;
+                        g.DrawImage(srcBmp, dx, dy, dw, dh, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
+                    }
+                } catch {
+                    failed = true;
+                } finally {
+                    if (g && bmp) {
+                        try { bmp.ReleaseGraphics(g); } catch { failed = true; }
+                    }
+                    g = null;
+                }
+
+                if (!failed && bmp) {
                     destSlot[key] = bmp;
                     const rawKey = key === 'normal' ? 'rawNormal' : (key === 'hover' ? 'rawHover' : 'rawDown');
                     if (typeof bmp.CreateRawBitmap === 'function') {
-                        try { destSlot[rawKey] = bmp.CreateRawBitmap(); } catch {}
+                        try { destSlot[rawKey] = bmp.CreateRawBitmap(); } catch { destSlot[rawKey] = null; }
                     }
-                } catch {
-                    if (bmp) { try { bmp.Dispose(); } catch {} }
+                    bmp = null;
+                } else {
                     destSlot[key] = null;
+                }
+
+                if (bmp) {
+                    try { bmp.Dispose(); } catch {}
                 }
             }
             return Boolean(destSlot.normal);
@@ -652,25 +742,38 @@ class PlayButton {
         const renderGlyphs = (glyphChar, destSlot) => {
             if (!glyphChar) return;
             for (const key of ['normal', 'hover', 'down']) {
-                let bmp = null;
+                let bmp = null, g = null, failed = false;
                 try {
                     bmp = gdi.CreateImage(this.w, this.h);
-                    const g = bmp.GetGraphics();
-                    try {
-                        g.SetTextRenderingHint(4);
-                        const off = (key === 'down') ? Math.max(1, GdiUtils.scale(1)) : 0;
-                        g.DrawString(glyphChar, font, colors[key], off, off, this.w, this.h, 0x11000000);
-                    } finally {
-                        bmp.ReleaseGraphics(g);
+                    if (!bmp) throw new Error('Unable to create fallback sprite bitmap');
+                    g = bmp.GetGraphics();
+                    if (!g) throw new Error('Unable to obtain fallback graphics');
+
+                    g.SetTextRenderingHint(4);
+                    const off = (key === 'down') ? Math.max(1, GdiUtils.scale(1)) : 0;
+                    g.DrawString(glyphChar, font, colors[key], off, off, this.w, this.h, 0x11000000);
+                } catch {
+                    failed = true;
+                } finally {
+                    if (g && bmp) {
+                        try { bmp.ReleaseGraphics(g); } catch { failed = true; }
                     }
+                    g = null;
+                }
+
+                if (!failed && bmp) {
                     destSlot[key] = bmp;
                     const rawKey = key === 'normal' ? 'rawNormal' : (key === 'hover' ? 'rawHover' : 'rawDown');
                     if (typeof bmp.CreateRawBitmap === 'function') {
-                        try { destSlot[rawKey] = bmp.CreateRawBitmap(); } catch {}
+                        try { destSlot[rawKey] = bmp.CreateRawBitmap(); } catch { destSlot[rawKey] = null; }
                     }
-                } catch {
-                    if (bmp) { try { bmp.Dispose(); } catch {} }
+                    bmp = null;
+                } else {
                     destSlot[key] = null;
+                }
+
+                if (bmp) {
+                    try { bmp.Dispose(); } catch {}
                 }
             }
         };
@@ -755,6 +858,7 @@ class PlayButtonsController {
     #cachedStyles      = null;
 
     #initTimer     = null;
+    #repaintTimer  = null;
     #notifyText    = '';
     #notifyTimeout = null;
     #notifyFont    = null;
@@ -763,7 +867,7 @@ class PlayButtonsController {
     #saveTimeout   = null;
 
     #imgLoader = new AsyncImageLoader();
-    fonts  = new FontRegistry();
+    fonts  = new FontRegistry(60);
     config = { ...PlayButtonsController.DEFAULTS };
 
     constructor() {
@@ -797,6 +901,16 @@ class PlayButtonsController {
         }, 0);
     }
 
+    requestRepaint() {
+        if (this.#repaintTimer || this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE || !window.IsVisible) return;
+        this.#repaintTimer = window.SetTimeout(() => {
+            this.#repaintTimer = null;
+            if (this.#lifecycle === PlayButtonsController.LIFECYCLE.LIVE && window.IsVisible) {
+                window.Repaint();
+            }
+        }, 0);
+    }
+
     #getSafeUIColour() {
         try {
             return window.InstanceType === 1 ? window.GetColourDUI(1) : window.GetColourCUI(3);
@@ -813,6 +927,15 @@ class PlayButtonsController {
             return GdiUtils.sanitizePath(`${this.#profileBase}${sub}`);
         }
         return clean;
+    }
+
+    #stripBezelExt(name) {
+        const s = String(name || '');
+        const low = s.toLowerCase();
+        for (const ext of PlayButtonsController.EXTENSIONS) {
+            if (low.endsWith(ext)) return s.slice(0, -ext.length);
+        }
+        return s;
     }
 
     #loadProperties() {
@@ -1119,8 +1242,12 @@ class PlayButtonsController {
         this.#cachedBezelFolder = cleanFolder;
         try {
             const all = utils.Glob(`${cleanFolder}\\*.*`);
-            if (!Array.isArray(all)) return [];
+            if (!Array.isArray(all)) {
+                this.#cachedBezelImages = [];
+                return this.#cachedBezelImages;
+            }
             this.#cachedBezelImages = all.filter(f => {
+                if (typeof f !== 'string') return false;
                 const dotIdx = f.lastIndexOf('.');
                 if (dotIdx === -1) return false;
                 const ext = f.substring(dotIdx).toLowerCase();
@@ -1128,14 +1255,15 @@ class PlayButtonsController {
             }).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
             return this.#cachedBezelImages;
         } catch {
-            return [];
+            this.#cachedBezelImages = [];
+            return this.#cachedBezelImages;
         }
     }
 
     listBezelNames(forceReload = false) {
         return this.getBezelImages(forceReload).map(p => {
             const name = p.substring(p.lastIndexOf('\\') + 1);
-            return name.substring(0, name.lastIndexOf('.'));
+            return this.#stripBezelExt(name);
         });
     }
 
@@ -1148,7 +1276,7 @@ class PlayButtonsController {
         for (let i = 0; i < cachedList.length; i++) {
             const fullPath = cachedList[i];
             const fileName = fullPath.substring(fullPath.lastIndexOf('\\') + 1);
-            const baseName = fileName.substring(0, fileName.lastIndexOf('.'));
+            const baseName = this.#stripBezelExt(fileName);
             if (fileName.toLowerCase() === lower || baseName.toLowerCase() === lower) {
                 return fullPath;
             }
@@ -1178,6 +1306,7 @@ class PlayButtonsController {
             if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
             this.config.bezelEnabled = false;
             this.config.bezelFile = '';
+            this.saveBezelConfig();
             this.#rebuildBezelLayer(window.Width, window.Height);
             return;
         }
@@ -1188,11 +1317,13 @@ class PlayButtonsController {
                 return;
             }
             if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
-            if (img) {
+            if (img && img.Width > 0 && img.Height > 0) {
                 this.#bezelBmp = img;
             } else {
+                if (img) { try { img.Dispose(); } catch {} }
                 this.config.bezelEnabled = false;
                 this.config.bezelFile = '';
+                this.saveBezelConfig();
             }
             this.#rebuildBezelLayer(window.Width, window.Height);
             window.Repaint();
@@ -1220,24 +1351,35 @@ class PlayButtonsController {
         }
         if (!this.config.bezelEnabled || !this.#bezelBmp || w <= 0 || h <= 0) return;
 
-        let bmp = null;
+        let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            const g = bmp.GetGraphics();
-            try {
-                g.SetInterpolationMode(7);
-                g.DrawImage(this.#bezelBmp, 0, 0, w, h, 0, 0, this.#bezelBmp.Width, this.#bezelBmp.Height);
-            } finally {
-                bmp.ReleaseGraphics(g);
-            }
-            this.#bezelLayerBmp = bmp;
-            if (typeof this.#bezelLayerBmp.CreateRawBitmap === 'function') {
-                try { this.#bezelLayerRawBmp = this.#bezelLayerBmp.CreateRawBitmap(); } catch {}
-            }
+            if (!bmp) throw new Error('Unable to create bezel layer');
+
+            g = bmp.GetGraphics();
+            if (!g) throw new Error('Unable to obtain bezel graphics');
+
+            g.SetInterpolationMode(7);
+            g.DrawImage(this.#bezelBmp, 0, 0, w, h, 0, 0, this.#bezelBmp.Width, this.#bezelBmp.Height);
         } catch {
-            if (bmp) { try { bmp.Dispose(); } catch {} }
-            this.#bezelLayerBmp = null;
-            this.#bezelLayerRawBmp = null;
+            failed = true;
+        } finally {
+            if (g && bmp) {
+                try { bmp.ReleaseGraphics(g); } catch { failed = true; }
+            }
+            g = null;
+        }
+
+        if (!failed && bmp) {
+            this.#bezelLayerBmp = bmp;
+            bmp = null;
+            if (typeof this.#bezelLayerBmp.CreateRawBitmap === 'function') {
+                try { this.#bezelLayerRawBmp = this.#bezelLayerBmp.CreateRawBitmap(); } catch { this.#bezelLayerRawBmp = null; }
+            }
+        }
+
+        if (bmp) {
+            try { bmp.Dispose(); } catch {}
         }
     }
 
@@ -1250,7 +1392,7 @@ class PlayButtonsController {
 
         let currentIdx = 0;
         if (this.config.bezelEnabled && this.config.bezelFile) {
-            const curClean = (this.config.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
+            const curClean = this.#stripBezelExt(this.config.bezelFile).toLowerCase();
             const found = bezelNames.findIndex(n => n.toLowerCase() === curClean);
             if (found !== -1) currentIdx = found + 1;
         }
@@ -1324,13 +1466,25 @@ class PlayButtonsController {
     setSliderTarget(target) {
         if (this.#sliderTarget === target) return;
         this.#sliderTarget = target;
+        if (target === null && this.#saveTimeout) {
+            window.ClearTimeout(this.#saveTimeout);
+            this.#saveTimeout = null;
+            this.saveStyleConfig(this.config.buttonStyle);
+            this.saveBezelConfig();
+        }
         window.Repaint();
     }
 
     #requestSaveSlider() {
-        if (this.#saveTimeout) window.ClearTimeout(this.#saveTimeout);
+        if (this.#saveTimeout) {
+            window.ClearTimeout(this.#saveTimeout);
+            this.#saveTimeout = null;
+        }
+        if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN) return;
+
         this.#saveTimeout = window.SetTimeout(() => {
             this.#saveTimeout = null;
+            if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN) return;
             this.saveStyleConfig(this.config.buttonStyle);
             this.saveBezelConfig();
         }, 250);
@@ -1348,6 +1502,7 @@ class PlayButtonsController {
 
     onMouseWheel(step) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return false;
+        if (!Number.isFinite(step) || step === 0) return false;
         if (!this.#sliderTarget) return false;
         const meta = this.#getSliderMeta(this.#sliderTarget);
         if (!meta) return false;
@@ -1387,15 +1542,19 @@ class PlayButtonsController {
         }
     }
 
-    onSize() {
+    onSize(dpiChanged = false) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
         if (window.Width <= 0 || window.Height <= 0) {
             this.#wasHidden = true;
             return;
         }
         this.#wasHidden = false;
+        if (dpiChanged) {
+            this.onFontChanged(true);
+            return;
+        }
         this.buildLayout(window.Width, window.Height);
-        window.Repaint();
+        this.requestRepaint();
     }
 
     onPaint(gr) {
@@ -1426,7 +1585,7 @@ class PlayButtonsController {
         if (this.#sliderTarget) {
             this.#drawSliderHud(gr, window.Width, window.Height);
         } else if (this.#notifyText) {
-            this.#notifyFont ??= gdi.Font('Segoe UI Semibold', this.scale(11), 0);
+            this.#notifyFont ??= gdi.Font('Segoe UI Semibold', Math.max(8, this.scale(11)), 0);
             if (this.#notifyFont) {
                 const boxH = Math.max(20, this.scale(24));
                 const measured = Math.ceil(gr.MeasureString(this.#notifyText, this.#notifyFont, 0, 0, 10000, 10000).Width);
@@ -1443,15 +1602,15 @@ class PlayButtonsController {
     onMouseMove(mx, my, mask) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
 
-        if (this.#pressed && mask !== undefined && !(mask & 1)) {
-            this.#pressed.state = 'normal';
-            this.invalidateButton(this.#pressed);
-            this.#pressed = null;
-        }
-
         let hit = null;
         for (const item of this.#items) {
             if (item.contains(mx, my)) { hit = item; break; }
+        }
+
+        if (this.#pressed && mask !== undefined && !(mask & 1)) {
+            this.#pressed.state = (hit === this.#pressed) ? 'hover' : 'normal';
+            this.invalidateButton(this.#pressed);
+            this.#pressed = null;
         }
 
         if (this.#hovered !== hit) {
@@ -1552,8 +1711,9 @@ class PlayButtonsController {
         window.Repaint();
     }
 
-    onFontChanged() {
+    onFontChanged(deferRepaint = false) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+        GdiUtils.refreshDpi();
         if (this.#notifyFont?.Dispose) {
             try { this.#notifyFont.Dispose(); } catch {}
         }
@@ -1566,9 +1726,10 @@ class PlayButtonsController {
         for (const item of this.#items) item.invalidateScaledCache();
         this.initTooltip();
         this.buildLayout(window.Width, window.Height);
-        window.Repaint();
+        if (deferRepaint) this.requestRepaint();
+        else window.Repaint();
     }
-	
+
     loadPreset(slot) {
         if (slot < 1 || slot > 3) return;
         const raw = window.GetProperty(`Buttons: Preset${slot}`, null);
@@ -1625,8 +1786,7 @@ class PlayButtonsController {
     // ========================================================================================
     showContextMenu(x, y) {
         if (this.#sliderTarget) {
-            this.#sliderTarget = null;
-            window.Repaint();
+            this.setSliderTarget(null);
         }
 
         const cfg = this.config;
@@ -1700,8 +1860,7 @@ class PlayButtonsController {
         m.addSubMenu('Appearance', (appearM) => {
             appearM.addSubMenu('Button Style', (sty) => {
                 stylesList.forEach((styleName) => {
-                    const rawLabel = styleName === '' ? (hasRootIcons ? 'Default (Root Folder)' : 'Default') : styleName;
-                    const label = GdiUtils.escapeMenuLabel(rawLabel);
+                    const label = styleName === '' ? (hasRootIcons ? 'Default (Root Folder)' : 'Default') : styleName;
                     sty.addItem(label, () => {
                         if (this.#switchStylePack(styleName)) window.Repaint();
                     }, { radio: styleName === cfg.buttonStyle });
@@ -1755,8 +1914,11 @@ class PlayButtonsController {
 
             appearM.addSubMenu('Colours && Tint', (col) => {
                 const pickColor = (key) => {
-                    const picked = utils.ColourPicker(window.ID, cfg[key]);
-                    if (picked !== -1) {
+                    let picked = null;
+                    try {
+                        picked = utils.ColourPicker(window.ID, cfg[key]);
+                    } catch { return; }
+                    if (picked !== null && picked !== undefined && picked !== -1) {
                         const next = (picked | 0xFF000000) >>> 0;
                         if (next !== cfg[key]) {
                             SettingsSchema.setField(cfg, key, next);
@@ -1783,7 +1945,7 @@ class PlayButtonsController {
             appearM.addSubMenu('Frame / Padding', (frameM) => {
                 frameM.addSubMenu('Bezel / Overlay', (bez) => {
                     const bezelNamesList = this.listBezelNames();
-                    const curClean = (cfg.bezelFile || '').toLowerCase().replace(/\.[^/.]+$/, '');
+                    const curClean = this.#stripBezelExt(cfg.bezelFile).toLowerCase();
                     const selIdx = (cfg.bezelEnabled && curClean)
                         ? bezelNamesList.findIndex(n => n.toLowerCase() === curClean)
                         : -1;
@@ -1796,7 +1958,7 @@ class PlayButtonsController {
                         this.loadBezel();
                         this.saveBezelConfig();
                         dirty = true;
-                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
+                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile), disabled: !cfg.bezelFile && bezelNamesList.length === 0 });
                     bez.addSeparator();
 
                     bez.addItem('None (No Bezel)', () => {
@@ -1808,7 +1970,7 @@ class PlayButtonsController {
                     }, { radio: selIdx === -1 });
 
                     bezelNamesList.forEach((name, bi) => {
-                        bez.addItem(GdiUtils.escapeMenuLabel(name), () => {
+                        bez.addItem(name, () => {
                             cfg.bezelEnabled = true;
                             cfg.bezelFile = name;
                             this.loadBezel();
@@ -1909,6 +2071,7 @@ class PlayButtonsController {
     }
 
     dispose() {
+        if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN) return;
         this.#lifecycle = PlayButtonsController.LIFECYCLE.SHUTDOWN;
         this.#bezelLoadToken++;
         this.#imgLoader.clear();
@@ -1916,7 +2079,14 @@ class PlayButtonsController {
             window.ClearTimeout(this.#initTimer);
             this.#initTimer = null;
         }
-        if (this.#notifyTimeout) window.ClearTimeout(this.#notifyTimeout);
+        if (this.#repaintTimer) {
+            window.ClearTimeout(this.#repaintTimer);
+            this.#repaintTimer = null;
+        }
+        if (this.#notifyTimeout) {
+            window.ClearTimeout(this.#notifyTimeout);
+            this.#notifyTimeout = null;
+        }
         if (this.#saveTimeout) {
             window.ClearTimeout(this.#saveTimeout);
             this.#saveTimeout = null;
@@ -1947,7 +2117,7 @@ class PlayButtonsController {
 const app = new PlayButtonsController();
 
 function on_size() {
-    app.onSize();
+    app.onSize(GdiUtils.refreshDpi());
 }
 
 function on_paint(gr) {
