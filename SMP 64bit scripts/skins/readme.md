@@ -44,7 +44,7 @@ For portable mode the files go in Foobar2000\Profile\Skins<br> For non portable 
 Procedural bezels and CRT Mode, bug fix's 11 Dec. Menu update and fixs 02 Dec. Folder paths default to Profile folder, not full paths, 29 Nov. Added visual slider for all border and padding options 28 Nov 2026. Major rewrite 28 Sep 2026, Bezel and Overlay options.
 
 <details>
-<summary><strong>DiscSpin</strong> — Updated 19 Dec 2026 v6.3</summary>
+<summary><strong>DiscSpin</strong> — Updated 20 Dec 2026 v6.4</summary>
 
 ### Update Overview
 Procedural Bezels, CRT ModeMask. extra artwork not needed now, in engine mask and disc.
