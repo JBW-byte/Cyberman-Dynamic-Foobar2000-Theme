@@ -1,7 +1,7 @@
 'use strict';
 
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Peakmeter V3.2 ======- \\
+		     // -======= SMP 64bit Peakmeter V3.3 ======- \\
 		    // -===== Peakmeter + Spectrum Analyzer ======- \\
  
     // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('SMP 64bit LCD Peak Meter VFX', { 
     author: 'L.E.D.', 
-    version: '3.2', 
+    version: '3.3', 
     features: { grab_focus: true } 
 });
 
@@ -32,7 +32,7 @@ const HAS_AUDIO_CHUNK = typeof fb.GetAudioChunk === 'function';
 // ============================================================================================
 class MeterConstants {
     static SCRIPT_NAME = 'LCD Peak Meter VFX';
-    static VERSION     = '3.2';
+    static VERSION     = '3.3';
 
     static LIFECYCLE = { BOOT: 0, INIT: 1, LIVE: 2, SHUTDOWN: 3 };
 
@@ -4333,26 +4333,26 @@ class PropertyManager {
 // ============================================================================================
 class ThemeManager {
     static BUILTIN_DEFS = [
-        { name: 'Classic Green',   bg: [5,12,5],      in: [14,60,20],    ac: [30,180,30],   tx: [180,240,180], wr: [255,60,60],   pk: [30,180,30],   sp: [180,200,40] },
-        { name: 'Retro Amber',     bg: [15,8,0],      in: [75,40,5],     ac: [190,110,0],   tx: [245,200,140], wr: [255,70,50],   pk: [190,110,0],   sp: [230,140,20] },
-        { name: 'Cyber Blue',      bg: [0,5,15],      in: [10,45,80],    ac: [0,130,200],   tx: [160,215,255], wr: [255,70,80],   pk: [0,130,200],   sp: [0,190,220] },
-        { name: 'Cool Blue',       bg: [8,12,12],     in: [35,65,75],    ac: [100,180,215], tx: [190,230,245], wr: [255,80,80],   pk: [100,180,215], sp: [120,210,210] },
-        { name: 'Deep Red',        bg: [10,0,0],      in: [65,10,10],    ac: [170,15,15],   tx: [250,180,180], wr: [255,120,40],  pk: [170,15,15],   sp: [220,50,20] },
-        { name: 'Steel Grey',      bg: [20,20,20],    in: [65,65,65],    ac: [160,160,160], tx: [230,230,230], wr: [255,80,80],   pk: [160,160,160], sp: [200,170,120] },
-        { name: 'Night Purple',    bg: [8,0,12],      in: [50,25,75],    ac: [120,60,180],  tx: [220,190,245], wr: [255,70,100],  pk: [120,60,180],  sp: [170,80,210] },
-        { name: 'Dim White',       bg: [180,180,180], in: [145,145,145], ac: [30,30,30],    tx: [15,15,15],    wr: [180,30,30],   pk: [30,30,30],    sp: [80,80,80] },
-        { name: 'Pioneer Amber',   bg: [20,12,5],     in: [117,53,8],    ac: [255,178,45],  tx: [255,233,141] },
-        { name: 'Technics Green',  bg: [5,17,9],      in: [14,98,42],    ac: [80,248,128],  tx: [190,255,194] },
-        { name: 'Sony ES Blue',    bg: [4,11,20],     in: [10,65,118],   ac: [68,180,255],  tx: [190,235,255] },
-        { name: 'Yamaha Ice',      bg: [8,17,19],     in: [22,99,104],   ac: [96,242,234],  tx: [205,255,255] },
-        { name: 'Kenwood Red',     bg: [22,5,5],      in: [116,19,16],   ac: [255,79,57],   tx: [255,194,177] },
-        { name: 'Sansui Lime',     bg: [13,18,4],     in: [81,104,12],   ac: [196,244,52],  tx: [241,255,173] },
-        { name: 'Marantz Blue',    bg: [5,9,17],      in: [30,51,133],   ac: [88,126,255],  tx: [207,220,255] },
-        { name: 'Akai Orange',     bg: [24,10,3],     in: [130,48,5],    ac: [255,130,28],  tx: [255,216,144] },
-        { name: 'Sharp Aqua',      bg: [2,19,20],     in: [4,106,112],   ac: [20,239,229],  tx: [177,255,249] },
-        { name: 'Aiwa VFD',        bg: [2,16,15],     in: [4,74,65],     ac: [52,222,183],  tx: [181,255,226] },
-        { name: 'Nakamichi Gold',  bg: [21,15,5],     in: [110,78,16],   ac: [247,193,67],  tx: [255,235,168] },
-        { name: 'JVC Violet',      bg: [16,6,22],     in: [79,25,119],   ac: [210,102,255], tx: [246,206,255] }
+        { name: 'Classic Green',   bg: [5,12,5],      in: [14,60,20],    ac: [30,180,30],   tx: [180,240,180], wr: [255,60,60],   pk: [180,200,40],  sp: [180,200,40] },
+        { name: 'Retro Amber',     bg: [15,8,0],      in: [75,40,5],     ac: [190,110,0],   tx: [245,200,140], wr: [255,70,50],   pk: [230,140,20],  sp: [230,140,20] },
+        { name: 'Cyber Blue',      bg: [0,5,15],      in: [10,45,80],    ac: [0,130,200],   tx: [160,215,255], wr: [255,70,80],   pk: [0,190,220],   sp: [0,190,220] },
+        { name: 'Cool Blue',       bg: [8,12,12],     in: [35,65,75],    ac: [100,180,215], tx: [190,230,245], wr: [255,80,80],   pk: [120,210,210], sp: [120,210,210] },
+        { name: 'Deep Red',        bg: [10,0,0],      in: [65,10,10],    ac: [170,15,15],   tx: [250,180,180], wr: [255,120,40],  pk: [220,50,20],   sp: [220,50,20] },
+        { name: 'Steel Grey',      bg: [20,20,20],    in: [65,65,65],    ac: [160,160,160], tx: [230,230,230], wr: [255,80,80],   pk: [200,170,120], sp: [200,170,120] },
+        { name: 'Night Purple',    bg: [8,0,12],      in: [50,25,75],    ac: [120,60,180],  tx: [220,190,245], wr: [255,70,100],  pk: [170,80,210],  sp: [170,80,210] },
+        { name: 'Dim White',       bg: [180,180,180], in: [145,145,145], ac: [30,30,30],    tx: [15,15,15],    wr: [180,30,30],   pk: [80,80,80],    sp: [80,80,80] },
+        { name: 'Pioneer Amber',   bg: [20,12,5],     in: [117,53,8],    ac: [255,178,45],  tx: [255,233,141], sp: [255,134,46] },
+        { name: 'Technics Green',  bg: [5,17,9],      in: [14,98,42],    ac: [80,248,128],  tx: [190,255,194], sp: [205,250,65] },
+        { name: 'Sony ES Blue',    bg: [4,11,20],     in: [10,65,118],   ac: [68,180,255],  tx: [190,235,255], sp: [55,235,245] },
+        { name: 'Yamaha Ice',      bg: [8,17,19],     in: [22,99,104],   ac: [96,242,234],  tx: [205,255,255], sp: [185,255,250] },
+        { name: 'Kenwood Red',     bg: [22,5,5],      in: [116,19,16],   ac: [255,79,57],   tx: [255,194,177], sp: [255,168,56] },
+        { name: 'Sansui Lime',     bg: [13,18,4],     in: [81,104,12],   ac: [196,244,52],  tx: [241,255,173], sp: [255,185,45] },
+        { name: 'Marantz Blue',    bg: [5,9,17],      in: [30,51,133],   ac: [88,126,255],  tx: [207,220,255], sp: [110,195,255] },
+        { name: 'Akai Orange',     bg: [24,10,3],     in: [130,48,5],    ac: [255,130,28],  tx: [255,216,144], sp: [255,190,50] },
+        { name: 'Sharp Aqua',      bg: [2,19,20],     in: [4,106,112],   ac: [20,239,229],  tx: [177,255,249], sp: [130,255,245] },
+        { name: 'Aiwa VFD',        bg: [2,16,15],     in: [4,74,65],     ac: [52,222,183],  tx: [181,255,226], sp: [165,248,105] },
+        { name: 'Nakamichi Gold',  bg: [21,15,5],     in: [110,78,16],   ac: [247,193,67],  tx: [255,235,168], sp: [255,140,48] },
+        { name: 'JVC Violet',      bg: [16,6,22],     in: [79,25,119],   ac: [210,102,255], tx: [246,206,255], sp: [255,115,215] }
     ];
 
     themes   = [];
@@ -4366,7 +4366,7 @@ class ThemeManager {
         active:     GdiUtils.colour(255, 178,  45),
         text:       GdiUtils.colour(255, 233, 141),
         warning:    GdiUtils.colour(255,  83,  48),
-        peak:       GdiUtils.colour(255, 178,  45),
+        peak:       GdiUtils.colour(255, 134,  46),
         subPeak:    GdiUtils.colour(255, 134,  46)
     };
     draftBaseTheme = null;
@@ -4406,8 +4406,8 @@ class ThemeManager {
             return (Number(v) >>> 0);
         };
         const w = warning ?? [255, 83, 48];
-        const p = peak ?? active;
         const sp = subPeak ?? active;
+        const p = peak ?? sp;
         return {
             name:       String(name).trim(),
             background: pack(background),
@@ -5718,7 +5718,7 @@ class LCDPeakMeter {
             active:     crtPal.text,
             text:       crtPal.text,
             warning:    GdiUtils.interpolateColour(crtPal.text, GdiUtils.colour(255, 255, 255), 0.45),
-            peak:       GdiUtils.interpolateColour(crtPal.text, GdiUtils.colour(255, 255, 255), 0.30),
+            peak:       crtPal.text,
             subPeak:    crtPal.text,
             custom:     baseTheme.custom
         };
