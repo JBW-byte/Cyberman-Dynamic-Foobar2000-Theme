@@ -47,7 +47,7 @@ Procedural bezels and CRT Mode, bug fix's 11 Dec. Menu update and fixs 02 Dec. F
 <summary><strong>DiscSpin</strong> — Updated 20 Dec 2026 v6.4</summary>
 
 ### Update Overview
-Procedural Bezels, CRT ModeMask. extra artwork not needed now, in engine mask and disc.
+Performance improvements. Procedural Bezels, CRT ModeMask. extra artwork not needed now, in engine mask and disc.
 
 ### Features
 
@@ -185,7 +185,7 @@ Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme
 <summary><strong>LCD Peakmeter</strong> — Updated 20 Dec 2026 V3.2</summary>
 
 ### Update Overview
-Procedural Bezels, CRT Mode. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
+Performance improvements. Procedural Bezels, CRT Mode. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
 
 ### Key Features
 * **Dual Operation Modes:** Seamlessly toggles between Stereo Peak/RMS Metering and a 10–120 band Logarithmic FFT Spectrum Analyzer.
