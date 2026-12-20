@@ -137,6 +137,7 @@ Procedural Bezels, CRT ModeMask. Major Rewrite. Bezel and Overlay support. bug f
 ### Controls & Shortcuts
 | Input | Action |
 | :--- | :--- |
+| **Mouse Wheel** | Cycle Text Display Mode|
 | **Double Click** | Toggle Image Display Modes (Track Art ⟷ Single Image ⟷ Slideshow) |
 | **Mouse Wheel** | Adjust Active Overlay Opacity / Padding |
 | **Right Click** | Open Settings Menu |
@@ -188,7 +189,7 @@ Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme
 Performance improvements. Procedural Bezels, CRT Mode. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
 
 ### Key Features
-* **Dual Operation Modes:** Seamlessly toggles between Stereo Peak/RMS Metering and a 10–120 band Logarithmic FFT Spectrum Analyzer.
+* **Dual Operation Modes:** Seamlessly toggles between Stereo Peak/RMS Metering and a 10–120 band Logarithmic FFT Spectrum Analyzer(Double Click left mouse).
 * **DotMatrix Pre-Render Pipeline:** Pre-bakes 2D LED color strips and segmented foregrounds for one-blit level updates.
 * **7 Segment Fill Modes:** Discrete LCD Blocks, Solid Flat Bar, LED Strip Gradients, and Multi-Axis Cross Blends.
 * **20 Authentic Hardware Themes:** Color schemes inspired by Pioneer, Sony ES, Technics, Kenwood, Marantz, and Akai.
