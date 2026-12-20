@@ -1,7 +1,7 @@
 'use strict';
 
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Peakmeter V3.1 ======- \\
+		     // -======= SMP 64bit Peakmeter V3.2 ======- \\
 		    // -===== Peakmeter + Spectrum Analyzer ======- \\
  
     // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('SMP 64bit LCD Peak Meter VFX', { 
     author: 'L.E.D.', 
-    version: '3.1', 
+    version: '3.2', 
     features: { grab_focus: true } 
 });
 
@@ -32,7 +32,7 @@ const HAS_AUDIO_CHUNK = typeof fb.GetAudioChunk === 'function';
 // ============================================================================================
 class MeterConstants {
     static SCRIPT_NAME = 'LCD Peak Meter VFX';
-    static VERSION     = '3.1';
+    static VERSION     = '3.2';
 
     static LIFECYCLE = { BOOT: 0, INIT: 1, LIVE: 2, SHUTDOWN: 3 };
 
@@ -177,7 +177,7 @@ class MenuBuilder {
         );
 
         // Only radio items use the mutual-exclusion bullet
-        if (opts.radio) {
+        if (opts.radio && !opts.checked) {
             this.#menu.CheckMenuRadioItem(id, id, id);
         }
 
@@ -474,7 +474,7 @@ function getCachedSegmentColourTable(theme, segmentCount, extraSegments, minDb) 
 }
 
 // ============================================================================================
-// 3. GRADIENT RASTERIZER & 2D FOREGROUND TEXTURE CACHES
+// 3. GRADIENT RASTERIZER & 2D FOREGROUND TEXTURE CACHES (WITH RAW BITMAP ACCELERATION)
 // ============================================================================================
 function buildGradientColourStrip(theme, span, onAlpha, style) {
     const actR = (theme.active  >>> 16) & 255, actG = (theme.active  >>> 8) & 255, actB = theme.active  & 255;
@@ -615,7 +615,6 @@ class GradientStripCache {
         }
 
         if (!failed && bmp) {
-            // Bounded cache with explicit GDI bitmap disposal to prevent handle leaks during resize
             if (this.#bmpMap.size >= 32) {
                 const oldestKey = this.#bmpMap.keys().next().value;
                 const evictedBmp = this.#bmpMap.get(oldestKey);
@@ -643,15 +642,18 @@ class GradientStripCache {
     }
 }
 
-// 2D Pre-Rendered Foreground Texture for Peak Channels (1-Blit Slicing)
+// 2D Pre-Rendered Foreground Texture for Peak Channels (1-Blit Slicing + RawBitmap)
 class MeterForegroundCache {
     #key = '';
     #bmp = null;
+    #rawBmp = null;
 
     get(chW, chH, vertical, theme, flatMode, flatGradient, onOpacity, gradCache, geometry, minDb) {
         const floor = minDb ?? geometry.minDb ?? MeterConstants.MIN_DB;
         const key = `${chW}|${chH}|${vertical ? 'V' : 'H'}|${theme.name}|${flatMode ? 1 : 0}|${flatGradient}|${onOpacity}|${geometry.segmentCount}|${geometry.extraSegments || 0}|${floor}`;
-        if (key === this.#key && this.#bmp) return this.#bmp;
+        if (key === this.#key && this.#bmp) {
+            return { bmp: this.#bmp, rawBmp: this.#rawBmp };
+        }
 
         let bmp = null, g = null, failed = false;
         try {
@@ -740,16 +742,23 @@ class MeterForegroundCache {
             this.#bmp = bmp;
             this.#key = key;
             bmp = null;
-            return this.#bmp;
+            if (typeof this.#bmp.CreateRawBitmap === 'function') {
+                try { this.#rawBmp = this.#bmp.CreateRawBitmap(); } catch { this.#rawBmp = null; }
+            }
+            return { bmp: this.#bmp, rawBmp: this.#rawBmp };
         }
 
         if (bmp) {
             try { bmp.Dispose(); } catch {}
         }
-        return null;
+        return { bmp: null, rawBmp: null };
     }
 
     dispose() {
+        if (this.#rawBmp) {
+            try { this.#rawBmp.Dispose(); } catch {}
+            this.#rawBmp = null;
+        }
         if (this.#bmp) {
             try { this.#bmp.Dispose(); } catch {}
             this.#bmp = null;
@@ -758,17 +767,20 @@ class MeterForegroundCache {
     }
 }
 
-// 2D Pre-Rendered Spectrum Bar Texture (1-Blit Slicing for Spectrum)
+// 2D Pre-Rendered Spectrum Bar Texture (1-Blit Slicing + RawBitmap for Spectrum)
 class SpectrumForegroundCache {
     #key = '';
     #bmp = null;
+    #rawBmp = null;
     #segOffsets = null;
     #effSegs = 0;
 
     get(barW, barH, vertical, theme, flatMode, flatGradient, onOpacity, gradCache, segmentCount) {
         const effSegs = flatMode ? segmentCount : getEffectiveSpectrumSegments(vertical ? barH : barW, segmentCount);
         const key = `${barW}|${barH}|${vertical ? 'V' : 'H'}|${theme.name}|${flatMode ? 1 : 0}|${flatGradient}|${onOpacity}|${effSegs}`;
-        if (key === this.#key && this.#bmp) return { bmp: this.#bmp, segOffsets: this.#segOffsets, effSegs: this.#effSegs };
+        if (key === this.#key && this.#bmp) {
+            return { bmp: this.#bmp, rawBmp: this.#rawBmp, segOffsets: this.#segOffsets, effSegs: this.#effSegs };
+        }
 
         let bmp = null, g = null, failed = false;
         let nextOffsets = null;
@@ -835,7 +847,6 @@ class SpectrumForegroundCache {
                     }
                 }
             } else {
-                // Segmented LCD Mode for Spectrum Analyzer Bars
                 const segs = effSegs;
                 const colors = getCachedSegmentColourTable(theme, segs, 0, MeterConstants.SPECTRUM_MIN_DB);
                 nextOffsets = new Int32Array(segs);
@@ -876,16 +887,23 @@ class SpectrumForegroundCache {
             this.#effSegs = effSegs;
             this.#key = key;
             bmp = null;
-            return { bmp: this.#bmp, segOffsets: this.#segOffsets, effSegs: this.#effSegs };
+            if (typeof this.#bmp.CreateRawBitmap === 'function') {
+                try { this.#rawBmp = this.#bmp.CreateRawBitmap(); } catch { this.#rawBmp = null; }
+            }
+            return { bmp: this.#bmp, rawBmp: this.#rawBmp, segOffsets: this.#segOffsets, effSegs: this.#effSegs };
         }
 
         if (bmp) {
             try { bmp.Dispose(); } catch {}
         }
-        return { bmp: null, segOffsets: null, effSegs: 0 };
+        return { bmp: null, rawBmp: null, segOffsets: null, effSegs: 0 };
     }
 
     dispose() {
+        if (this.#rawBmp) {
+            try { this.#rawBmp.Dispose(); } catch {}
+            this.#rawBmp = null;
+        }
         if (this.#bmp) {
             try { this.#bmp.Dispose(); } catch {}
             this.#bmp = null;
@@ -897,58 +915,90 @@ class SpectrumForegroundCache {
 }
 
 // ============================================================================================
-// 4. DSP & HIGH-SPEED FFT ENGINE
+// 4. DSP & PRECOMPUTED HIGH-SPEED FFT ENGINE
 // ============================================================================================
-function fftInPlace(re, im) {
-    const n = re.length;
-    for (let i = 1, j = 0; i < n; i++) {
-        let bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) {
-            const tr = re[i]; re[i] = re[j]; re[j] = tr;
-            const ti = im[i]; im[i] = im[j]; im[j] = ti;
-        }
-    }
-    for (let len = 2; len <= n; len <<= 1) {
-        const ang = (-2 * Math.PI) / len;
-        const wr = Math.cos(ang);
-        const wi = Math.sin(ang);
-        const half = len >> 1;
-        for (let i = 0; i < n; i += len) {
-            let curWr = 1, curWi = 0;
-            for (let k = 0; k < half; k++) {
-                const uRe = re[i + k], uIm = im[i + k];
-                const vRe = re[i + k + half] * curWr - im[i + k + half] * curWi;
-                const vIm = re[i + k + half] * curWi + im[i + k + half] * curWr;
-                re[i + k] = uRe + vRe; im[i + k] = uIm + vIm;
-                re[i + k + half] = uRe - vRe; im[i + k + half] = uIm - vIm;
-                const nextWr = curWr * wr - curWi * wi;
-                const nextWi = curWr * wi + curWi * wr;
-                curWr = nextWr; curWi = nextWi;
-            }
-        }
-    }
-}
-
 function createHannWindow(size) {
     const w = new Float32Array(size);
     if (size <= 1) {
         if (size === 1) w[0] = 1;
         return w;
     }
+    const scale = (2 * Math.PI) / (size - 1);
     for (let i = 0; i < size; i++) {
-        w[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (size - 1));
+        w[i] = 0.5 - 0.5 * Math.cos(scale * i);
     }
     return w;
 }
-const HANN_WINDOW = createHannWindow(MeterConstants.SPECTRUM_FFT_SIZE);
 
-function interpolatedBinMagnitude(mag, pos) {
-    const i0 = Math.floor(pos);
-    const i1 = Math.min(i0 + 1, mag.length - 1);
-    const frac = pos - i0;
-    return mag[i0] + (mag[i1] - mag[i0]) * frac;
+const _fftBundleCache = new Map();
+
+function getFftBundle(size) {
+    let bundle = _fftBundleCache.get(size);
+    if (bundle) return bundle;
+
+    const half = size >> 1;
+    const bitRev = new Int32Array(size);
+    for (let i = 1, j = 0; i < size; i++) {
+        let bit = half;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        bitRev[i] = j;
+    }
+
+    const cos = new Float32Array(half);
+    const sin = new Float32Array(half);
+    const twScale = (-2 * Math.PI) / size;
+    for (let k = 0; k < half; k++) {
+        const ang = twScale * k;
+        cos[k] = Math.cos(ang);
+        sin[k] = Math.sin(ang);
+    }
+
+    bundle = {
+        size,
+        half,
+        bitRev,
+        cos,
+        sin,
+        window: createHannWindow(size),
+        re: new Float32Array(size),
+        im: new Float32Array(size),
+        mag: new Float32Array(half)
+    };
+    _fftBundleCache.set(size, bundle);
+    return bundle;
+}
+
+function fftInPlace(re, im, bundle) {
+    const n = bundle.size;
+    const bitRev = bundle.bitRev;
+    for (let i = 0; i < n; i++) {
+        const j = bitRev[i];
+        if (i < j) {
+            const tr = re[i]; re[i] = re[j]; re[j] = tr;
+            const ti = im[i]; im[i] = im[j]; im[j] = ti;
+        }
+    }
+
+    const cosTab = bundle.cos;
+    const sinTab = bundle.sin;
+    for (let len = 2; len <= n; len <<= 1) {
+        const half = len >> 1;
+        const step = n / len;
+        for (let i = 0; i < n; i += len) {
+            for (let k = 0, idx = 0; k < half; k++, idx += step) {
+                const wr = cosTab[idx];
+                const wi = sinTab[idx];
+                const lo = i + k;
+                const hi = lo + half;
+                const uRe = re[lo], uIm = im[lo];
+                const vRe = re[hi] * wr - im[hi] * wi;
+                const vIm = re[hi] * wi + im[hi] * wr;
+                re[lo] = uRe + vRe; im[lo] = uIm + vIm;
+                re[hi] = uRe - vRe; im[hi] = uIm - vIm;
+            }
+        }
+    }
 }
 
 const ATTACK_RATES  = Object.freeze({ Slow: 0.36, Medium: 0.72, Fast: 1.0 });
@@ -1029,8 +1079,7 @@ class AudioEngine {
     #result  = { leftRms: MeterConstants.MIN_DB, rightRms: MeterConstants.MIN_DB, leftPeak: MeterConstants.MIN_DB, rightPeak: MeterConstants.MIN_DB };
     isSilent = true;
 
-    update(attack, release, maxDb, minDb) {
-        const now = Date.now();
+    update(attack, release, maxDb, minDb, now = Date.now()) {
         const elapsed = Math.max((now - this.lastUpdate) / 1000, 0.001);
         this.lastUpdate = now;
         const floor = minDb ?? MeterConstants.MIN_DB;
@@ -1089,9 +1138,9 @@ class AudioEngine {
         if (channels === 1) {
             for (let i = 0; i < frames; i++) {
                 const s = data[i];
-                const v = Number.isFinite(s) ? s : 0;
+                const v = (s === s) ? s : 0;
                 leftEnergy += v * v;
-                const a = Math.abs(v);
+                const a = v < 0 ? -v : v;
                 if (a > leftPeak) leftPeak = a;
             }
             const scratch = this.#scratch;
@@ -1109,12 +1158,12 @@ class AudioEngine {
             for (let index = 0; index < totalSamples; index += 2) {
                 const lRaw = data[index];
                 const rRaw = data[index + 1];
-                const left  = Number.isFinite(lRaw) ? lRaw : 0;
-                const right = Number.isFinite(rRaw) ? rRaw : 0;
+                const left  = (lRaw === lRaw) ? lRaw : 0;
+                const right = (rRaw === rRaw) ? rRaw : 0;
                 leftEnergy  += left * left;
                 rightEnergy += right * right;
-                const absLeft  = Math.abs(left);
-                const absRight = Math.abs(right);
+                const absLeft  = left  < 0 ? -left  : left;
+                const absRight = right < 0 ? -right : right;
                 if (absLeft  > leftPeak)  leftPeak  = absLeft;
                 if (absRight > rightPeak) rightPeak = absRight;
             }
@@ -1139,14 +1188,14 @@ class AudioEngine {
             const base = frame * channels;
             for (let c = 0; c < channels; c++) {
                 const sample = data[base + c];
-                const value = Number.isFinite(sample) ? sample : 0;
+                const value = (sample === sample) ? sample : 0;
                 if ((c & 1) === 0) {
                     leftEnergy += value * value;
-                    const a = Math.abs(value);
+                    const a = value < 0 ? -value : value;
                     if (a > leftPeak) leftPeak = a;
                 } else {
                     rightEnergy += value * value;
-                    const a = Math.abs(value);
+                    const a = value < 0 ? -value : value;
                     if (a > rightPeak) rightPeak = a;
                 }
             }
@@ -1173,14 +1222,15 @@ class AudioEngine {
     amplitudeToDb(amplitude, maxDb, floorDb) {
         const top = maxDb ?? 0;
         const floor = floorDb ?? MeterConstants.MIN_DB;
-        return GdiUtils.clamp(20 * Math.log10(Math.max(amplitude, 0.000001)), floor, top);
+        return GdiUtils.clamp(20 * Math.log10(amplitude > 0.000001 ? amplitude : 0.000001), floor, top);
     }
 
     smooth(current, target, elapsed, attack, release, maxDb, floorDb) {
         const amount = target > current ? attack : release;
         const ceiling = maxDb ?? 0;
         const floor = floorDb ?? MeterConstants.MIN_DB;
-        return GdiUtils.clamp(current + (target - current) * Math.min(amount * elapsed * 30, 1), floor, ceiling);
+        const factor = amount * elapsed * 30;
+        return GdiUtils.clamp(current + (target - current) * (factor < 1 ? factor : 1), floor, ceiling);
     }
 }
 
@@ -1229,7 +1279,7 @@ class MeterChannel {
 }
 
 // ============================================================================================
-// 7. SPECTRUM ANALYZER ENGINE
+// 7. SPECTRUM ANALYZER ENGINE (CACHED FFT BUNDLES + PRECOMPUTED BIN RANGES)
 // ============================================================================================
 class SpectrumAnalyzer {
     barCount = MeterConstants.DEFAULT_SPECTRUM_BARS;
@@ -1237,13 +1287,16 @@ class SpectrumAnalyzer {
     peaks;
     peakTimes;
     #fftN = MeterConstants.SPECTRUM_FFT_SIZE;
-    #re;
-    #im;
-    #mag;
-    #window = HANN_WINDOW;
-    #bandEdges = null; 
+    #bundle;
+    #partialWin = null;
+    #partialWinSize = -1;
+    #bandIsInterp = null;
+    #bandLo = null;
+    #bandHi = null;
+    #bandFrac = null;
     #bandEdgesKey = ''; 
     #lastSampleRate = 0;
+    #invMinDb = -1 / MeterConstants.SPECTRUM_MIN_DB;
     #quantLevel;
     #quantPeak;
     #prevQuantLevel;
@@ -1255,9 +1308,7 @@ class SpectrumAnalyzer {
         this.levels = new Float32Array(maxBars); 
         this.peaks = new Float32Array(maxBars);
         this.peakTimes = new Float64Array(maxBars);
-        this.#re = new Float32Array(this.#fftN); 
-        this.#im = new Float32Array(this.#fftN); 
-        this.#mag = new Float32Array(this.#fftN / 2);
+        this.#bundle = getFftBundle(this.#fftN);
         this.#quantLevel = new Int16Array(maxBars); 
         this.#quantPeak = new Int16Array(maxBars); 
         this.#prevQuantLevel = new Int16Array(maxBars); 
@@ -1277,10 +1328,8 @@ class SpectrumAnalyzer {
         const target = n > 0 ? n : MeterConstants.SPECTRUM_FFT_SIZE;
         if (target === this.#fftN) return;
         this.#fftN = target;
-        this.#re = new Float32Array(target); 
-        this.#im = new Float32Array(target); 
-        this.#mag = new Float32Array(target / 2);
-        this.#window = createHannWindow(target);
+        this.#bundle = getFftBundle(target);
+        this.#bandEdgesKey = '';
         this.isDirty = true;
     }
 
@@ -1296,27 +1345,67 @@ class SpectrumAnalyzer {
         this.isDirty = true;
     }
 
+    #getPartialWindow(size) {
+        if (this.#partialWinSize === size && this.#partialWin) return this.#partialWin;
+        this.#partialWin = createHannWindow(size);
+        this.#partialWinSize = size;
+        return this.#partialWin;
+    }
+
     #ensureBandEdges(sampleRate) {
         const validSampleRate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 44100;
-        const key = `${this.barCount}|${validSampleRate}`;
-        if (key === this.#bandEdgesKey && this.#bandEdges) return;
+        const key = `${this.barCount}|${validSampleRate}|${this.#fftN}`;
+        if (key === this.#bandEdgesKey && this.#bandLo) return;
         this.#bandEdgesKey = key;
 
         const nyquist = validSampleRate / 2;
         const minFreq = Math.min(MeterConstants.SPECTRUM_MIN_FREQ, Math.max(1, nyquist * 0.5));
         const maxFreq = Math.max(minFreq + 1, Math.min(MeterConstants.SPECTRUM_MAX_FREQ_CAP, nyquist * 0.999));
 
-        const edges = new Float64Array(this.barCount + 1);
+        const count = this.barCount;
+        const edges = new Float64Array(count + 1);
         const logMin = Math.log(minFreq);
-        const logMax = Math.log(maxFreq);
-        for (let i = 0; i <= this.barCount; i++) {
-            edges[i] = Math.exp(logMin + (logMax - logMin) * (i / this.barCount));
+        const logSpan = Math.log(maxFreq) - logMin;
+        for (let i = 0; i <= count; i++) {
+            edges[i] = Math.exp(logMin + logSpan * (i / count));
         }
-        for (let i = 1; i <= this.barCount; i++) {
-            edges[i] = Math.max(edges[i], edges[i - 1] + 0.001);
-            edges[i] = Math.min(edges[i], nyquist);
+        for (let i = 1; i <= count; i++) {
+            if (edges[i] < edges[i - 1] + 0.001) edges[i] = edges[i - 1] + 0.001;
+            if (edges[i] > nyquist) edges[i] = nyquist;
         }
-        this.#bandEdges = edges;
+
+        const binHz = validSampleRate / this.#fftN;
+        const maxValidBin = Math.max(1, (this.#fftN >> 1) - 1);
+        const isInterp = new Uint8Array(count);
+        const bandLo   = new Int32Array(count);
+        const bandHi   = new Int32Array(count);
+        const bandFrac = new Float32Array(count);
+
+        for (let b = 0; b < count; b++) {
+            const pLo = edges[b] / binHz;
+            const pHi = edges[b + 1] / binHz;
+            if (pHi - pLo < 1) {
+                const centerPos = GdiUtils.clamp((pLo + pHi) * 0.5, 1, maxValidBin);
+                const i0 = Math.floor(centerPos);
+                const i1 = Math.min(i0 + 1, maxValidBin);
+                isInterp[b] = 1;
+                bandLo[b]   = i0;
+                bandHi[b]   = i1;
+                bandFrac[b] = centerPos - i0;
+            } else {
+                const loBin = GdiUtils.clamp(Math.floor(pLo), 1, maxValidBin);
+                const hiBin = GdiUtils.clamp(Math.ceil(pHi), loBin, maxValidBin);
+                isInterp[b] = 0;
+                bandLo[b]   = loBin;
+                bandHi[b]   = hiBin;
+                bandFrac[b] = 0;
+            }
+        }
+
+        this.#bandIsInterp = isInterp;
+        this.#bandLo       = bandLo;
+        this.#bandHi       = bandHi;
+        this.#bandFrac     = bandFrac;
     }
 
     #readSampleRate(chunk) {
@@ -1337,12 +1426,12 @@ class SpectrumAnalyzer {
         return false;
     }
 
-    update(attack, release, elapsedSeconds) {
+    update(attack, release, elapsedSeconds, now = Date.now()) {
         let chunk = null;
         if (HAS_AUDIO_CHUNK && fb.IsPlaying && !fb.IsPaused) {
             const sampleRateRef = this.#lastSampleRate || 44100;
-            const requestSec = Math.max(0.06, (this.#fftN * 1.25) / sampleRateRef);
-            if (Number.isFinite(requestSec)) { 
+            const requestSec = Math.max(0.01, (this.#fftN * 1.05) / sampleRateRef);
+            if (requestSec === requestSec) { 
                 try { chunk = fb.GetAudioChunk(requestSec); } catch { chunk = null; } 
             }
         }
@@ -1351,7 +1440,6 @@ class SpectrumAnalyzer {
         const length = data ? Number(data.Length ?? data.length ?? 0) : 0;
 
         if (!chunk || !length) {
-            const now = Date.now();
             for (let b = 0; b < this.barCount; b++) {
                 if (this.levels[b] > 0 || this.peaks[b] > 0) {
                     this.levels[b] = Math.max(0, this.levels[b] - release * elapsedSeconds * 2);
@@ -1376,77 +1464,95 @@ class SpectrumAnalyzer {
         const channels = Math.max(chunk.ChannelCount ? (chunk.ChannelCount | 0) : 2, 1);
         const sampleRate = this.#readSampleRate(chunk) || this.#lastSampleRate || 44100;
         this.#lastSampleRate = sampleRate;
-        const re = this.#re, im = this.#im, n = this.#fftN;
-        const frames = Math.floor(length / channels);
-        const usable = Math.min(n, frames);
-        const frameOffset = Math.max(0, frames - usable);
-        const useFullWin = (usable === n);
-        const invUsable = usable > 1 ? (2 * Math.PI) / (usable - 1) : 0;
+
+        const bundle = this.#bundle;
+        const re = bundle.re, im = bundle.im, n = bundle.size;
+        const frames = (length / channels) | 0;
+        const usable = frames < n ? frames : n;
+        const frameOffset = frames > usable ? (frames - usable) : 0;
+        const winArr = (usable === n) ? bundle.window : this.#getPartialWindow(usable);
 
         if (channels === 1) {
             for (let i = 0; i < usable; i++) {
-                const win = useFullWin ? this.#window[i] : (usable > 1 ? 0.5 - 0.5 * Math.cos(invUsable * i) : 1);
-                re[i] = (Number(data[frameOffset + i]) || 0) * win;
+                const v = data[frameOffset + i];
+                re[i] = ((v === v) ? v : 0) * winArr[i];
                 im[i] = 0;
             }
         } else if (channels === 2) {
-            for (let i = 0; i < usable; i++) {
-                const win = useFullWin ? this.#window[i] : (usable > 1 ? 0.5 - 0.5 * Math.cos(invUsable * i) : 1);
-                const base = (frameOffset + i) * 2;
-                re[i] = ((Number(data[base]) || 0) + (Number(data[base + 1]) || 0)) * 0.5 * win;
+            let base = frameOffset * 2;
+            for (let i = 0; i < usable; i++, base += 2) {
+                const l = data[base];
+                const r = data[base + 1];
+                re[i] = (((l === l) ? l : 0) + ((r === r) ? r : 0)) * 0.5 * winArr[i];
                 im[i] = 0;
             }
         } else {
             const invCh = 1 / channels;
             for (let i = 0; i < usable; i++) {
-                const win = useFullWin ? this.#window[i] : (usable > 1 ? 0.5 - 0.5 * Math.cos(invUsable * i) : 1);
                 let sum = 0;
                 const base = (frameOffset + i) * channels;
-                for (let c = 0; c < channels; c++) sum += Number(data[base + c]) || 0;
-                re[i] = sum * invCh * win;
+                for (let c = 0; c < channels; c++) {
+                    const v = data[base + c];
+                    sum += (v === v) ? v : 0;
+                }
+                re[i] = sum * invCh * winArr[i];
                 im[i] = 0;
             }
         }
         for (let i = usable; i < n; i++) { re[i] = 0; im[i] = 0; }
-        fftInPlace(re, im);
+        fftInPlace(re, im, bundle);
 
-        const mag = this.#mag;
-        const halfN = n / 2;
-        const maxValidBin = Math.max(1, halfN - 1);
-        const invN = 4 / Math.max(1, usable);
+        const mag = bundle.mag;
+        const halfN = bundle.half;
+        const invN = 4 / (usable > 0 ? usable : 1);
         for (let i = 0; i < halfN; i++) {
             const r = re[i] * invN, ii = im[i] * invN;
             mag[i] = r * r + ii * ii;
         }
 
         this.#ensureBandEdges(sampleRate);
-        const edges = this.#bandEdges, binHz = sampleRate / n;
-        const now = Date.now();
+        const isInterp = this.#bandIsInterp;
+        const bandLo   = this.#bandLo;
+        const bandHi   = this.#bandHi;
+        const bandFrac = this.#bandFrac;
+        const minDb    = MeterConstants.SPECTRUM_MIN_DB;
+        const invMinDb = this.#invMinDb;
+        const dtScale  = elapsedSeconds * 30;
+        const peakFall = MeterConstants.SPECTRUM_PEAK_FALL_PER_SECOND * elapsedSeconds;
 
         for (let b = 0; b < this.barCount; b++) {
-            const pLo = edges[b] / binHz, pHi = edges[b + 1] / binHz;
             let peakSq;
-            if (pHi - pLo < 1) {
-                const centerPos = GdiUtils.clamp((pLo + pHi) / 2, 1, maxValidBin);
-                peakSq = Math.max(0, interpolatedBinMagnitude(mag, centerPos));
+            if (isInterp[b]) {
+                const m0 = mag[bandLo[b]];
+                peakSq = m0 + (mag[bandHi[b]] - m0) * bandFrac[b];
+                if (peakSq < 0) peakSq = 0;
             } else {
-                const loBin = GdiUtils.clamp(Math.floor(pLo), 1, maxValidBin);
-                const hiBin = GdiUtils.clamp(Math.ceil(pHi), loBin, maxValidBin);
+                const loBin = bandLo[b];
+                const hiBin = bandHi[b];
                 peakSq = 0;
-                for (let k = loBin; k <= hiBin; k++) { if (mag[k] > peakSq) peakSq = mag[k]; }
+                for (let k = loBin; k <= hiBin; k++) {
+                    if (mag[k] > peakSq) peakSq = mag[k];
+                }
             }
-            const db = peakSq > 0 ? 10 * Math.log10(peakSq) : MeterConstants.SPECTRUM_MIN_DB;
-            const target = GdiUtils.clamp((db - MeterConstants.SPECTRUM_MIN_DB) / -MeterConstants.SPECTRUM_MIN_DB, 0, 1);
-            const current = this.levels[b], rate = target > current ? attack : release;
-            this.levels[b] = GdiUtils.clamp(current + (target - current) * Math.min(rate * elapsedSeconds * 30, 1), 0, 1);
+            const db = peakSq > 0 ? 10 * Math.log10(peakSq) : minDb;
+            const rawTarget = (db - minDb) * invMinDb;
+            const target = rawTarget < 0 ? 0 : rawTarget > 1 ? 1 : rawTarget;
+            const current = this.levels[b];
+            const rate = target > current ? attack : release;
+            const stepF = rate * dtScale;
+            let nextLvl = current + (target - current) * (stepF < 1 ? stepF : 1);
+            if (nextLvl < 0) nextLvl = 0;
+            else if (nextLvl > 1) nextLvl = 1;
+            this.levels[b] = nextLvl;
 
-            if (this.levels[b] >= this.peaks[b]) {
-                this.peaks[b] = this.levels[b]; 
+            if (nextLvl >= this.peaks[b]) {
+                this.peaks[b] = nextLvl; 
                 this.peakTimes[b] = now;
             } else if (this.peakTimes[b] > 0 && now - this.peakTimes[b] > MeterConstants.SPECTRUM_PEAK_HOLD_MS) {
-                this.peaks[b] = Math.max(this.levels[b], this.peaks[b] - MeterConstants.SPECTRUM_PEAK_FALL_PER_SECOND * elapsedSeconds);
+                const decayed = this.peaks[b] - peakFall;
+                this.peaks[b] = decayed > nextLvl ? decayed : nextLvl;
             }
-            this.#quantLevel[b] = Math.round(this.levels[b] * MeterConstants.SPECTRUM_DIRTY_QUANTISE);
+            this.#quantLevel[b] = Math.round(nextLvl * MeterConstants.SPECTRUM_DIRTY_QUANTISE);
             this.#quantPeak[b]  = Math.round(this.peaks[b] * MeterConstants.SPECTRUM_DIRTY_QUANTISE);
         }
 
@@ -1636,7 +1742,7 @@ class SpectrumGeometryCache {
 }
 
 // ============================================================================================
-// 9. ULTRA-FAST 1-BLIT RENDERERS
+// 9. ULTRA-FAST 1-BLIT RENDERERS (RAWBITMAP + HOISTED MATH)
 // ============================================================================================
 class SegmentRenderer {
     _gradStrips = new GradientStripCache();
@@ -1644,13 +1750,15 @@ class SegmentRenderer {
 
     drawFast(gr, channel, level, peak, vertical, theme, geometry, onOpacity, flatMode, flatGradient, minDb) {
         const effectiveMinDb = minDb ?? geometry.minDb ?? MeterConstants.MIN_DB;
-        const fgBmp = this._fgCache.get(
+        const { bmp: fgBmp, rawBmp } = this._fgCache.get(
             channel.w, channel.h, vertical, theme, flatMode, flatGradient, onOpacity, this._gradStrips, geometry, effectiveMinDb
         );
 
         if (!fgBmp) return;
 
         const onAlpha = onOpacity ?? 255;
+        const useOpaqueBlit = flatMode && onAlpha === 255 && !window.IsTransparent && rawBmp && typeof gr.GdiDrawBitmap === 'function';
+        const useAlphaBlit  = rawBmp && typeof gr.GdiAlphaBlend === 'function';
         const clampedLevel = GdiUtils.clamp(level, 0, 1);
 
         if (vertical) {
@@ -1669,7 +1777,13 @@ class SegmentRenderer {
             if (litHeight > 0) {
                 const srcY = span - litHeight;
                 const dstY = channel.y + srcY;
-                gr.DrawImage(fgBmp, channel.x, dstY, channel.w, litHeight, 0, srcY, channel.w, litHeight);
+                if (useOpaqueBlit) {
+                    gr.GdiDrawBitmap(rawBmp, channel.x, dstY, channel.w, litHeight, 0, srcY, channel.w, litHeight);
+                } else if (useAlphaBlit) {
+                    gr.GdiAlphaBlend(rawBmp, channel.x, dstY, channel.w, litHeight, 0, srcY, channel.w, litHeight, 255);
+                } else {
+                    gr.DrawImage(fgBmp, channel.x, dstY, channel.w, litHeight, 0, srcY, channel.w, litHeight);
+                }
             }
 
             if (peak > 0.01) {
@@ -1701,7 +1815,13 @@ class SegmentRenderer {
             }
 
             if (litWidth > 0) {
-                gr.DrawImage(fgBmp, channel.x, channel.y, litWidth, channel.h, 0, 0, litWidth, channel.h);
+                if (useOpaqueBlit) {
+                    gr.GdiDrawBitmap(rawBmp, channel.x, channel.y, litWidth, channel.h, 0, 0, litWidth, channel.h);
+                } else if (useAlphaBlit) {
+                    gr.GdiAlphaBlend(rawBmp, channel.x, channel.y, litWidth, channel.h, 0, 0, litWidth, channel.h, 255);
+                } else {
+                    gr.DrawImage(fgBmp, channel.x, channel.y, litWidth, channel.h, 0, 0, litWidth, channel.h);
+                }
             }
 
             if (peak > 0.01) {
@@ -1739,13 +1859,25 @@ class SpectrumRenderer {
         const vertical = geometry.vertical;
         const onAlpha = onOpacity ?? 255;
 
-        const { bmp: barBmp, segOffsets, effSegs } = this._fgCache.get(
+        const { bmp: barBmp, rawBmp, segOffsets, effSegs } = this._fgCache.get(
             firstBar.w, firstBar.h, vertical, theme, flatMode, flatGradient, onOpacity, gradCache, segmentCount
         );
 
         if (!barBmp) return;
         const segs = effSegs || segmentCount;
         const downSampled = n < barCount;
+        const useOpaqueBlit = flatMode && onAlpha === 255 && !window.IsTransparent && rawBmp && typeof gr.GdiDrawBitmap === 'function';
+        const useAlphaBlit  = rawBmp && typeof gr.GdiAlphaBlend === 'function';
+
+        // Hoisted loop invariants
+        const segGap        = Math.max(1, scaleDpi(1));
+        const activePeakCol = GdiUtils.withAlpha(theme.peak ?? theme.active, onAlpha);
+        const warnPeakCol   = GdiUtils.withAlpha(theme.warning, onAlpha);
+        const vSegH         = Math.max(1, Math.floor((firstBar.h - segGap * (segs - 1)) / segs));
+        const hSegW         = Math.max(1, Math.floor((firstBar.w - segGap * (segs - 1)) / segs));
+        const vFlatTh       = Math.min(FLAT_PEAK_THICKNESS, firstBar.h);
+        const hFlatTh       = Math.min(FLAT_PEAK_THICKNESS, firstBar.w);
+        const segMode       = !flatMode && Boolean(segOffsets);
 
         for (let i = 0; i < n; i++) {
             const bar = geometry.bars[i];
@@ -1765,12 +1897,12 @@ class SpectrumRenderer {
                 }
             }
 
-            const level = GdiUtils.clamp(rawLevel, 0, 1);
-            const peak  = GdiUtils.clamp(rawPeak,  0, 1);
+            const level = rawLevel < 0 ? 0 : rawLevel > 1 ? 1 : rawLevel;
+            const peak  = rawPeak  < 0 ? 0 : rawPeak  > 1 ? 1 : rawPeak;
 
             if (vertical) {
                 let litH = 0;
-                if (flatMode || !segOffsets) {
+                if (!segMode) {
                     litH = Math.round(level * bar.h);
                 } else {
                     const litCount = Math.min(Math.round(level * segs), segs);
@@ -1779,27 +1911,31 @@ class SpectrumRenderer {
 
                 if (litH > 0) {
                     const srcY = bar.h - litH;
-                    gr.DrawImage(barBmp, bar.x, bar.baseY - litH, bar.w, litH, 0, srcY, bar.w, litH);
+                    const dstY = bar.baseY - litH;
+                    if (useOpaqueBlit) {
+                        gr.GdiDrawBitmap(rawBmp, bar.x, dstY, bar.w, litH, 0, srcY, bar.w, litH);
+                    } else if (useAlphaBlit) {
+                        gr.GdiAlphaBlend(rawBmp, bar.x, dstY, bar.w, litH, 0, srcY, bar.w, litH, 255);
+                    } else {
+                        gr.DrawImage(barBmp, bar.x, dstY, bar.w, litH, 0, srcY, bar.w, litH);
+                    }
                 }
 
                 if (peakHoldEnabled && peak > 0.01) {
-                    const peakColor = GdiUtils.withAlpha(peak > MeterConstants.WARNING_ZONE_THRESHOLD ? theme.warning : (theme.peak ?? theme.active), onAlpha);
-                    if (flatMode || !segOffsets) {
-                        const peakY = bar.baseY - 1 - Math.round(GdiUtils.clamp(peak, 0, 1) * (bar.h - 1));
-                        const th = Math.min(FLAT_PEAK_THICKNESS, bar.h);
-                        const tickY = GdiUtils.clamp(Math.round(peakY - th / 2), bar.y, bar.baseY - th);
-                        gr.FillSolidRect(bar.x, tickY, bar.w, th, peakColor);
+                    const peakColor = peak > MeterConstants.WARNING_ZONE_THRESHOLD ? warnPeakCol : activePeakCol;
+                    if (!segMode) {
+                        const peakY = bar.baseY - 1 - Math.round(peak * (bar.h - 1));
+                        const tickY = GdiUtils.clamp(Math.round(peakY - vFlatTh / 2), bar.y, bar.baseY - vFlatTh);
+                        gr.FillSolidRect(bar.x, tickY, bar.w, vFlatTh, peakColor);
                     } else {
                         const peakIdx = GdiUtils.clamp(Math.ceil(peak * segs) - 1, 0, segs - 1);
-                        const gap = Math.max(1, scaleDpi(1));
-                        const segH = Math.max(1, Math.floor((bar.h - gap * (segs - 1)) / segs));
-                        const y = Math.max(bar.y, bar.y + bar.h - (peakIdx + 1) * segH - peakIdx * gap);
-                        gr.FillSolidRect(bar.x, y, bar.w, Math.max(1, segH), peakColor);
+                        const y = Math.max(bar.y, bar.y + bar.h - (peakIdx + 1) * vSegH - peakIdx * segGap);
+                        gr.FillSolidRect(bar.x, y, bar.w, vSegH, peakColor);
                     }
                 }
             } else {
                 let litW = 0;
-                if (flatMode || !segOffsets) {
+                if (!segMode) {
                     litW = Math.round(level * bar.w);
                 } else {
                     const litCount = Math.min(Math.round(level * segs), segs);
@@ -1807,22 +1943,25 @@ class SpectrumRenderer {
                 }
 
                 if (litW > 0) {
-                    gr.DrawImage(barBmp, bar.x, bar.y, litW, bar.h, 0, 0, litW, bar.h);
+                    if (useOpaqueBlit) {
+                        gr.GdiDrawBitmap(rawBmp, bar.x, bar.y, litW, bar.h, 0, 0, litW, bar.h);
+                    } else if (useAlphaBlit) {
+                        gr.GdiAlphaBlend(rawBmp, bar.x, bar.y, litW, bar.h, 0, 0, litW, bar.h, 255);
+                    } else {
+                        gr.DrawImage(barBmp, bar.x, bar.y, litW, bar.h, 0, 0, litW, bar.h);
+                    }
                 }
 
                 if (peakHoldEnabled && peak > 0.01) {
-                    const peakColor = GdiUtils.withAlpha(peak > MeterConstants.WARNING_ZONE_THRESHOLD ? theme.warning : (theme.peak ?? theme.active), onAlpha);
-                    if (flatMode || !segOffsets) {
-                        const peakX = bar.x + Math.round(GdiUtils.clamp(peak, 0, 1) * (bar.w - 1));
-                        const th = Math.min(FLAT_PEAK_THICKNESS, bar.w);
-                        const tickX = GdiUtils.clamp(Math.round(peakX - th / 2), bar.x, bar.x + bar.w - th);
-                        gr.FillSolidRect(tickX, bar.y, th, bar.h, peakColor);
+                    const peakColor = peak > MeterConstants.WARNING_ZONE_THRESHOLD ? warnPeakCol : activePeakCol;
+                    if (!segMode) {
+                        const peakX = bar.x + Math.round(peak * (bar.w - 1));
+                        const tickX = GdiUtils.clamp(Math.round(peakX - hFlatTh / 2), bar.x, bar.x + bar.w - hFlatTh);
+                        gr.FillSolidRect(tickX, bar.y, hFlatTh, bar.h, peakColor);
                     } else {
                         const peakIdx = GdiUtils.clamp(Math.ceil(peak * segs) - 1, 0, segs - 1);
-                        const gap = Math.max(1, scaleDpi(1));
-                        const segW = Math.max(1, Math.floor((bar.w - gap * (segs - 1)) / segs));
-                        const x = Math.min(bar.x + bar.w - Math.max(1, segW), bar.x + peakIdx * (segW + gap));
-                        gr.FillSolidRect(x, bar.y, Math.max(1, segW), bar.h, peakColor);
+                        const x = Math.min(bar.x + bar.w - hSegW, bar.x + peakIdx * (hSegW + segGap));
+                        gr.FillSolidRect(x, bar.y, hSegW, bar.h, peakColor);
                     }
                 }
             }
@@ -1965,8 +2104,11 @@ class ReflectionRenderer {
         try {
             if (!stripFailed && reflStrip) {
                 gr.SetInterpolationMode(3);
-                gr.DrawImage(reflStrip, x, y, width, reflH, 2, 0, 4, reflH);
-                gr.SetInterpolationMode(0);
+                try {
+                    gr.DrawImage(reflStrip, x, y, width, reflH, 2, 0, 4, reflH);
+                } finally {
+                    try { gr.SetInterpolationMode(0); } catch {}
+                }
             }
         } catch {} finally {
             if (reflStrip && typeof reflStrip.Dispose === 'function') {
@@ -3589,7 +3731,7 @@ class EffectLayerCache {
     }
 
     getBezelLayer(width, height, bezelActive, bezelBitmap, bezelVersion) {
-        if (width <= 0 || height <= 0 || !bezelActive || !bezelBitmap) {
+        if (width <= 0 || height <= 0 || !bezelActive || !bezelBitmap || bezelBitmap.Width <= 0 || bezelBitmap.Height <= 0) {
             if (this.bezelBitmap || this.bezelKey) {
                 this.#disposeBezel();
                 this.bezelKey = '';
@@ -3609,8 +3751,11 @@ class EffectLayerCache {
             if (!g) throw new Error('Unable to obtain bezel graphics');
 
             g.SetInterpolationMode(2);
-            g.DrawImage(bezelBitmap, 0, 0, width, height, 0, 0, bezelBitmap.Width, bezelBitmap.Height);
-            g.SetInterpolationMode(0);
+            try {
+                g.DrawImage(bezelBitmap, 0, 0, width, height, 0, 0, bezelBitmap.Width, bezelBitmap.Height);
+            } finally {
+                try { g.SetInterpolationMode(0); } catch {}
+            }
         } catch {
             failed = true;
         } finally {
@@ -3876,6 +4021,7 @@ class PerformanceMonitor {
     bgCacheHit = true;
     spectrumTierMs = MeterConstants.SPECTRUM_FPS_FULL_MS;
     spectrumFftSize = MeterConstants.SPECTRUM_FFT_SIZE;
+    activeTimerMs = MeterConstants.MASTER_TIMER_MS;
     spectrumSkipped = 0;
     #spectrumSkippedWindow = 0;
 
@@ -3936,12 +4082,12 @@ class PerformanceMonitor {
         const text = [
             'LCD PERFORMANCE',
             `Tick:   ${this.tickMs.toFixed(2)} ms`,
-            `Audio:  ${this.audioMs.toFixed(2)} ms  (~${Math.round(1000 / MeterConstants.MASTER_TIMER_MS)} Hz)`,
+            `Audio:  ${this.audioMs.toFixed(2)} ms  (~${Math.round(1000 / Math.max(1, this.activeTimerMs))} Hz)`,
             `FFT:    ${this.fftMs.toFixed(2)} ms  gate=${this.spectrumTierMs}ms [${specTierLabel}]  N=${this.spectrumFftSize}`,
             `Dirty skip: ${this.spectrumSkipped} clean/s`,
             `Paint:  ${this.paintMs.toFixed(2)} ms   FPS: ${this.#fps.toFixed(1)}`,
             `BG cache: ${bgHitLabel}`,
-            `Master Timer: ${MeterConstants.MASTER_TIMER_MS} ms`
+            `Master Timer: ${this.activeTimerMs} ms`
         ];
         for (let i = 0; i < text.length; i++) {
             gr.GdiDrawText(text[i], font, GdiUtils.colour(220, 220, 220), x + pad, y + pad + i * lineH, boxW - pad * 2, lineH, MeterConstants.TEXT_LEFT_MIDDLE);
@@ -4124,9 +4270,11 @@ class PropertyManager {
     }
 
     #persistSoon() {
+        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
         if (this.#saveTimer) window.ClearTimeout(this.#saveTimer);
         this.#saveTimer = window.SetTimeout(() => {
             this.#saveTimer = null;
+            if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
             this.persistSync();
         }, 250);
     }
@@ -4416,7 +4564,7 @@ class ThemeManager {
         return true;
     }
 
-    #themeToJson(theme, currentValues = null) {
+    #themeToJson(theme) {
         const rgb = (col) => [(col >>> 16) & 255, (col >>> 8) & 255, col & 255];
         const out = {
             name:       theme.name,
@@ -4429,20 +4577,19 @@ class ThemeManager {
             subPeak:    rgb(theme.subPeak)
         };
 
-        const srcSettings = theme.settings || currentValues;
-        if (srcSettings && typeof srcSettings === 'object') {
+        if (theme.settings && typeof theme.settings === 'object') {
             out.settings = {};
             for (const f of SettingsSchema.FIELDS) {
                 if (f.key === 'theme' || f.key === 'customThemeFile') continue;
-                if (srcSettings[f.key] !== undefined) {
-                    out.settings[f.key] = srcSettings[f.key];
+                if (theme.settings[f.key] !== undefined) {
+                    out.settings[f.key] = theme.settings[f.key];
                 }
             }
         }
         return out;
     }
 
-    saveToFile(filePath, themeName, currentValues = null) {
+    saveToFile(filePath, themeName) {
         if (!filePath?.trim()) return { ok: false, error: 'No file path given.' };
         const cleanPath = GdiUtils.resolveProfilePath(filePath);
         let list;
@@ -4464,7 +4611,7 @@ class ThemeManager {
                     try { utils.CreateFolder(folder); } catch {}
                 }
             }
-            const arr  = list.map(t => this.#themeToJson(t, currentValues));
+            const arr  = list.map(t => this.#themeToJson(t));
             const json = JSON.stringify(arr, null, 2);
             const ok = utils.WriteTextFile(cleanPath, json, false);
             if (!ok || !utils.IsFile(cleanPath)) return { ok: false, error: `Write failed to: ${cleanPath}` };
@@ -4509,6 +4656,7 @@ class MenuManager {
             fb.ShowPopupMessage(`Color picker unavailable:\n${e.message || e}`, MeterConstants.SCRIPT_NAME);
             return;
         }
+        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
         if (newColor === null || newColor === undefined || newColor === -1) return;
         const packed = (newColor | 0xFF000000) >>> 0;
         if (packed === startColor) return;
@@ -4541,6 +4689,7 @@ class MenuManager {
         } catch {
             name = null;
         }
+        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
         if (!name?.trim()) return;
         name = name.trim();
 
@@ -4581,11 +4730,12 @@ class MenuManager {
         let savePath = this.main.properties.values.customThemeFile;
         if (!savePath?.trim()) {
             savePath = this.#promptForSavePath('Save Theme File', 'lcd_custom_themes.json');
+            if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
             if (savePath) this.main.properties.set('customThemeFile', savePath, true);
         }
 
         if (savePath?.trim()) {
-            const saveResult = this.main.themes.saveToFile(savePath, null, this.main.properties.values);
+            const saveResult = this.main.themes.saveToFile(savePath, null);
             if (saveResult.ok) {
                 fb.ShowPopupMessage(`Theme "${name}" and all settings saved to:\n${savePath}`, MeterConstants.SCRIPT_NAME);
             } else {
@@ -4615,7 +4765,7 @@ class MenuManager {
 
         const savePath = this.main.properties.values.customThemeFile;
         if (savePath?.trim()) {
-            this.main.themes.saveToFile(savePath, null, this.main.properties.values);
+            this.main.themes.saveToFile(savePath, null);
         }
 
         if (this.main.properties.values.procBezelAccentSync) this.main.procBezel.invalidate();
@@ -4627,6 +4777,7 @@ class MenuManager {
     #promptForFilePath(title) {
         try {
             const path = utils.InputBox(window.ID, 'Enter the full path to your JSON theme file:', title, this.main.properties.values.customThemeFile || '', true);
+            if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return null;
             return path?.trim() ? GdiUtils.sanitizePath(path) : null;
         } catch {}
         return null;
@@ -4636,6 +4787,7 @@ class MenuManager {
         try {
             const def = this.main.properties.values.customThemeFile || `profile\\${defaultName || 'lcd_custom_themes.json'}`;
             const path = utils.InputBox(window.ID, 'Enter the full path to save the JSON theme file:', title, def, true);
+            if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return null;
             return path?.trim() ? GdiUtils.sanitizePath(path) : null;
         } catch {}
         return null;
@@ -4649,14 +4801,14 @@ class MenuManager {
 
     #doSetDefaultSavePath() {
         const path = GdiUtils.prompt('Enter default path for custom themes JSON:\n(e.g. profile\\lcd_custom_themes.json)', 'Set Save Path', this.main.properties.values.customThemeFile || 'profile\\lcd_custom_themes.json');
-        if (!path) return;
+        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN || !path) return;
         this.main.properties.set('customThemeFile', GdiUtils.sanitizePath(path), true);
         fb.ShowPopupMessage(`Default save path set to:\n${path}`, MeterConstants.SCRIPT_NAME);
     }
 
     #doLoadThemeFile() {
         const path = this.#promptForFilePath('Load Theme JSON');
-        if (!path) return;
+        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN || !path) return;
         const result = this.main.themes.loadFromFile(path);
         if (result.ok) {
             this.main.properties.set('customThemeFile', path, true);
@@ -4696,11 +4848,11 @@ class MenuManager {
         const label = (which === '*') ? 'Export All Themes' : 'Save Custom Themes';
         const def   = (which === '*') ? 'lcd_all_themes.json' : 'lcd_custom_themes.json';
         const path  = this.#promptForSavePath(label, def);
-        if (!path) return;
-        const result = this.main.themes.saveToFile(path, which, this.main.properties.values);
+        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN || !path) return;
+        const result = this.main.themes.saveToFile(path, which);
         if (result.ok) {
             if (which !== '*') this.main.properties.set('customThemeFile', path, true);
-            fb.ShowPopupMessage(`Saved ${result.count} theme(s) with all settings to:\n${path}`, MeterConstants.SCRIPT_NAME);
+            fb.ShowPopupMessage(`Saved ${result.count} theme(s) to:\n${path}`, MeterConstants.SCRIPT_NAME);
         } else {
             fb.ShowPopupMessage(`Save failed:\n\n${result.error || 'Unknown error'}`, MeterConstants.SCRIPT_NAME);
         }
@@ -4708,10 +4860,10 @@ class MenuManager {
 
     #doExportTemplate() {
         const path = this.#promptForSavePath('Export Built-in Theme Template', 'lcd_theme_template.json');
-        if (!path) return;
-        const result = this.main.themes.saveToFile(path, '*', this.main.properties.values);
+        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN || !path) return;
+        const result = this.main.themes.exportTemplate(path);
         if (result.ok) {
-            fb.ShowPopupMessage(`Template exported (${result.count} themes with settings) to:\n${path}`, MeterConstants.SCRIPT_NAME);
+            fb.ShowPopupMessage(`Template exported (${result.count} themes) to:\n${path}`, MeterConstants.SCRIPT_NAME);
         } else {
             fb.ShowPopupMessage(`Export failed:\n\n${result.error || 'Unknown error'}`, MeterConstants.SCRIPT_NAME);
         }
@@ -4822,6 +4974,7 @@ class MenuManager {
                         this.main.properties.set('layout', mode === 'Peak Meter' ? 'Horizontal' : 'Vertical');
                         this.main.resetStateTrackers();
                         this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
+                        this.main.syncTimerForCurrentMode();
                         this.main.ensureTimer();
                     }, { radio: props.displayMode === mode });
                 }
@@ -4843,6 +4996,7 @@ class MenuManager {
                         this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
                         this.main.left.reset();
                         this.main.right.reset();
+                        this.main.syncTimerForCurrentMode();
                         this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
                     }, { radio: props.qualityPreset === q });
                 }
@@ -4960,6 +5114,7 @@ class MenuManager {
 
             viewMenu.addItem(`Peak Hold Time…  (${(props.peakHoldMs / 1000).toFixed(1)} s)`, () => {
                 const value = GdiUtils.prompt(`Enter peak-hold time in milliseconds (${MeterConstants.PEAK_HOLD_MIN_MS}–${MeterConstants.PEAK_HOLD_MAX_MS}):`, 'Peak Hold Time', String(props.peakHoldMs));
+                if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
                 if (value !== null && value.trim() !== '') {
                     const n = Number(value);
                     if (Number.isFinite(n)) {
@@ -5149,6 +5304,7 @@ class MenuManager {
                             const prev = props.procBezelFrameColor >>> 0;
                             let c;
                             try { c = utils.ColourPicker(window.ID, prev); } catch { return; }
+                            if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
                             if (c !== null && c !== undefined && c !== -1) {
                                 const next = (c | 0xFF000000) >>> 0;
                                 this.main.properties.set('procBezelFrameColor', next);
@@ -5176,6 +5332,7 @@ class MenuManager {
                             const prev = props.procBezelColor >>> 0;
                             let c;
                             try { c = utils.ColourPicker(window.ID, prev); } catch { return; }
+                            if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
                             if (c !== null && c !== undefined && c !== -1) {
                                 const next = (c | 0xFF000000) >>> 0;
                                 this.main.properties.set('procBezelColor', next);
@@ -5234,6 +5391,7 @@ class MenuManager {
                     const bezelShort = this.#shortPath(bezelFolder);
                     bezelMenu.addItem(`Set Bezel Folder…${hasBezelFolder ? `  (${bezelShort})` : ''}`, () => {
                         const path = GdiUtils.prompt('Enter folder path containing bezel images:', 'Set Bezel Folder', this.main.properties.values.bezelFolder || 'profile\\skins\\overlay');
+                        if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
                         if (path) {
                             const cleaned = GdiUtils.sanitizePath(path);
                             const resolved = GdiUtils.resolveProfilePath(cleaned);
@@ -5311,6 +5469,7 @@ class MenuManager {
                 this.main.performance.setEnabled(this.main.properties.values.profiler);
                 this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
                 this.main.spectrumAnalyzer.setFftSize(MeterConstants.SPECTRUM_FFT_SIZE);
+                this.main.syncTimerForCurrentMode();
                 this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
                 this.main.left.reset();
                 this.main.right.reset();
@@ -5319,6 +5478,7 @@ class MenuManager {
 
             maintMenu.addItem('Factory Reset (All Settings && Themes)...', () => {
                 const confirm = GdiUtils.prompt('Type YES to perform a full factory reset (resets all themes, overlays, and paths):', 'Confirm Factory Reset', '');
+                if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
                 if (confirm?.toUpperCase() === 'YES') {
                     for (const ct of [...this.main.themes.customThemes]) {
                         this.main.themes.removeCustom(ct.name);
@@ -5336,6 +5496,7 @@ class MenuManager {
                     this.main.performance.setEnabled(this.main.properties.values.profiler);
                     this.main.spectrumAnalyzer.setBarCount(this.main.properties.values.spectrumBars);
                     this.main.spectrumAnalyzer.setFftSize(MeterConstants.SPECTRUM_FFT_SIZE);
+                    this.main.syncTimerForCurrentMode();
                     this.main.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
                     this.main.left.reset();
                     this.main.right.reset();
@@ -5381,6 +5542,7 @@ class LCDPeakMeter {
     width;
     height;
     masterTimer = null;
+    #activeTimerMs = MeterConstants.MASTER_TIMER_MS;
     opacitySliderTarget = null;
     opacityAccessors = {};
 
@@ -5393,6 +5555,9 @@ class LCDPeakMeter {
     #bezelCacheFolder = null;
     bezelBmp = null;
     bezelVersion = 0;
+
+    #effectiveThemeKey = '';
+    #effectiveTheme = null;
     
     #activeArea = { x: 0, y: 0, w: 0, h: 0 };
     isFocused = false;
@@ -5401,7 +5566,6 @@ class LCDPeakMeter {
     #resizeRepaintTimer = null;
 
     #lastSpectrumTick = Date.now();
-    #spectrumNextRunAt = Date.now();
 
     constructor() {
         panelState = MeterConstants.LIFECYCLE.INIT;
@@ -5513,7 +5677,6 @@ class LCDPeakMeter {
         const theme = this.themes.get(themeName);
         this.properties.setTheme(themeName, this.themes);
 
-        // If the theme has a saved settings snapshot, apply it to the panel
         if (theme?.settings && typeof theme.settings === 'object') {
             for (const f of SettingsSchema.FIELDS) {
                 if (f.key === 'theme' || f.key === 'customThemeFile') continue;
@@ -5528,8 +5691,10 @@ class LCDPeakMeter {
             this.left.reset();
             this.right.reset();
             this.resetStateTrackers();
+            this.syncTimerForCurrentMode();
         }
 
+        this.#effectiveThemeKey = '';
         this.crtEngine.invalidate();
         this.procBezel.invalidate();
         this.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
@@ -5541,7 +5706,12 @@ class LCDPeakMeter {
         const baseTheme = this.themes.get(props.theme);
         const crtPal = CrtOverlayEngine.getPhosphor(props);
         if (!crtPal) return baseTheme;
-        return {
+
+        const key = `${baseTheme.name}|${props.crtPhosphor}|${crtPal.bg}|${crtPal.text}`;
+        if (this.#effectiveThemeKey === key && this.#effectiveTheme) return this.#effectiveTheme;
+
+        this.#effectiveThemeKey = key;
+        this.#effectiveTheme = {
             name:       `${baseTheme.name}|CRT${props.crtPhosphor}`,
             background: crtPal.bg,
             inactive:   GdiUtils.interpolateColour(crtPal.bg, crtPal.text, 0.22),
@@ -5552,6 +5722,7 @@ class LCDPeakMeter {
             subPeak:    crtPal.text,
             custom:     baseTheme.custom
         };
+        return this.#effectiveTheme;
     }
 
     getBezelInsets() {
@@ -5574,6 +5745,44 @@ class LCDPeakMeter {
         return props.procBezelColor;
     }
 
+    #getSpectrumTier() {
+        const p = this.properties.values;
+        const shortAxis = Math.min(this.width, this.height);
+        let gateMs = shortAxis >= SPECTRUM_THROTTLE_FULL_PX ? MeterConstants.SPECTRUM_FPS_FULL_MS
+                   : shortAxis >= SPECTRUM_THROTTLE_MEDIUM_PX ? MeterConstants.SPECTRUM_FPS_MEDIUM_MS
+                   : MeterConstants.SPECTRUM_FPS_LOW_MS;
+        let fftSize = shortAxis >= SPECTRUM_THROTTLE_FULL_PX ? MeterConstants.SPECTRUM_FFT_SIZE_FULL
+                    : shortAxis >= SPECTRUM_THROTTLE_MEDIUM_PX ? MeterConstants.SPECTRUM_FFT_SIZE_MEDIUM
+                    : MeterConstants.SPECTRUM_FFT_SIZE_LOW;
+        if (p.qualityPreset === 'Low') {
+            gateMs = 100;
+            fftSize = MeterConstants.SPECTRUM_FFT_SIZE_LOW;
+        } else if (p.qualityPreset === 'High') {
+            gateMs = MeterConstants.SPECTRUM_FPS_FULL_MS;
+            fftSize = MeterConstants.SPECTRUM_FFT_SIZE_FULL;
+        }
+        return { gateMs, fftSize };
+    }
+
+    syncTimerForCurrentMode() {
+        const isSpec = this.properties.values.displayMode === 'Spectrum Analyzer';
+        const targetMs = isSpec ? this.#getSpectrumTier().gateMs : MeterConstants.MASTER_TIMER_MS;
+        this.#syncTimerInterval(targetMs);
+    }
+
+    #syncTimerInterval(targetMs) {
+        if (targetMs === this.#activeTimerMs) return;
+        this.#activeTimerMs = targetMs;
+        this.performance.activeTimerMs = targetMs;
+        if (this.masterTimer) {
+            window.ClearInterval(this.masterTimer);
+            this.masterTimer = null;
+            if (window.IsVisible && window.Width > 0 && window.Height > 0 && panelState === MeterConstants.LIFECYCLE.LIVE) {
+                this.masterTimer = window.SetInterval(() => this.engineTick(), this.#activeTimerMs);
+            }
+        }
+    }
+
     isIdle() {
         if (HAS_AUDIO_CHUNK && fb.IsPlaying && !fb.IsPaused) return false;
         if (this.properties.values.displayMode === 'Spectrum Analyzer') {
@@ -5588,7 +5797,17 @@ class LCDPeakMeter {
 
     start() {
         if (this.masterTimer || !window.IsVisible || window.Width <= 0 || window.Height <= 0 || panelState !== MeterConstants.LIFECYCLE.LIVE) return;
-        this.masterTimer = window.SetInterval(() => this.engineTick(), MeterConstants.MASTER_TIMER_MS);
+        // Reset decay timestamps so held peaks don't collapse on the first tick after zero-idle pause
+        const now = Date.now();
+        this.audio.lastUpdate = now;
+        this.left.lastPeakUpdate = now;
+        this.right.lastPeakUpdate = now;
+        this.#lastSpectrumTick = now;
+
+        const isSpec = this.properties.values.displayMode === 'Spectrum Analyzer';
+        this.#activeTimerMs = isSpec ? this.#getSpectrumTier().gateMs : MeterConstants.MASTER_TIMER_MS;
+        this.performance.activeTimerMs = this.#activeTimerMs;
+        this.masterTimer = window.SetInterval(() => this.engineTick(), this.#activeTimerMs);
     }
 
     stop() {
@@ -5643,13 +5862,17 @@ class LCDPeakMeter {
     }
 
     audioTick() {
+        if (this.#activeTimerMs !== MeterConstants.MASTER_TIMER_MS) {
+            this.#syncTimerInterval(MeterConstants.MASTER_TIMER_MS);
+        }
+
         const p = this.properties.values;
         const isPlaying = HAS_AUDIO_CHUNK && fb.IsPlaying && !fb.IsPaused;
-        const nowCheck = Date.now();
+        const now = Date.now();
         const isDecayed = this.audio.isSilent &&
             this.left.value <= 0.001 && this.right.value <= 0.001 &&
             this.left.peak <= 0.001 && this.right.peak <= 0.001 &&
-            !this.left.isClipping(nowCheck) && !this.right.isClipping(nowCheck);
+            !this.left.isClipping(now) && !this.right.isClipping(now);
 
         if (!isPlaying && isDecayed) {
             if (this.#lastLeftLit !== 0 || this.#lastRightLit !== 0 || this.#lastLeftHasPeak || this.#lastRightHasPeak || this.#lastClipActive) {
@@ -5667,14 +5890,13 @@ class LCDPeakMeter {
         const attack = ballisticRate(p.attack, true), release = ballisticRate(p.release, false);
         const audioStart = this.performance.enabled ? Date.now() : 0;
         const maxDb  = p.extraSegments || 0;
-        const levels = this.audio.update(attack, release, maxDb, p.meterRange);
+        const levels = this.audio.update(attack, release, maxDb, p.meterRange, now);
         const audioMs = this.performance.enabled ? Math.max(0, Date.now() - audioStart) : 0;
         const mode = p.meterMode;
         const leftLevel = mode === 'Peak' ? levels.leftPeak : levels.leftRms;
         const rightLevel = mode === 'Peak' ? levels.rightPeak : levels.rightRms;
         const leftIndicator = mode === 'Peak + RMS' ? levels.leftPeak : leftLevel;
         const rightIndicator = mode === 'Peak + RMS' ? levels.rightPeak : rightLevel;
-        const now = Date.now();
         this.left.update(leftLevel, leftIndicator, p.peakHold, now, maxDb, p.meterRange, p.peakHoldMs);
         this.right.update(rightLevel, rightIndicator, p.peakHold, now, maxDb, p.meterRange, p.peakHoldMs);
         
@@ -5729,19 +5951,10 @@ class LCDPeakMeter {
             return;
         }
 
-        const shortAxis = Math.min(this.width, this.height);
-        let gateMs = shortAxis >= SPECTRUM_THROTTLE_FULL_PX ? MeterConstants.SPECTRUM_FPS_FULL_MS : shortAxis >= SPECTRUM_THROTTLE_MEDIUM_PX ? MeterConstants.SPECTRUM_FPS_MEDIUM_MS : MeterConstants.SPECTRUM_FPS_LOW_MS;
-        let fftSize = shortAxis >= SPECTRUM_THROTTLE_FULL_PX ? MeterConstants.SPECTRUM_FFT_SIZE_FULL : shortAxis >= SPECTRUM_THROTTLE_MEDIUM_PX ? MeterConstants.SPECTRUM_FFT_SIZE_MEDIUM : MeterConstants.SPECTRUM_FFT_SIZE_LOW;
-        if (p.qualityPreset === 'Low') {
-            gateMs = 100;
-            fftSize = MeterConstants.SPECTRUM_FFT_SIZE_LOW;
-        } else if (p.qualityPreset === 'High') {
-            gateMs = MeterConstants.SPECTRUM_FPS_FULL_MS;
-            fftSize = MeterConstants.SPECTRUM_FFT_SIZE_FULL;
+        const { gateMs, fftSize } = this.#getSpectrumTier();
+        if (gateMs !== this.#activeTimerMs) {
+            this.#syncTimerInterval(gateMs);
         }
-
-        if (gateMs > MeterConstants.MASTER_TIMER_MS && now < this.#spectrumNextRunAt) return;
-        this.#spectrumNextRunAt = now + Math.max(0, gateMs - 4);
 
         if (fftSize !== this.spectrumAnalyzer.fftN) this.spectrumAnalyzer.setFftSize(fftSize);
         const tickStart = this.performance.beginTick();
@@ -5750,7 +5963,7 @@ class LCDPeakMeter {
         this.#lastSpectrumTick = now;
         if (this.spectrumAnalyzer.barCount !== p.spectrumBars) this.spectrumAnalyzer.setBarCount(p.spectrumBars);
         const fftStart = this.performance.enabled ? Date.now() : 0;
-        this.spectrumAnalyzer.update(attack, release, elapsed);
+        this.spectrumAnalyzer.update(attack, release, elapsed, now);
         const fftMs = this.performance.enabled ? Math.max(0, Date.now() - fftStart) : 0;
         if (this.performance.enabled) { this.performance.spectrumTierMs = gateMs; this.performance.spectrumFftSize = fftSize; }
         if (this.spectrumAnalyzer.isDirty) {
@@ -5845,6 +6058,7 @@ class LCDPeakMeter {
             this.stop();
             return;
         }
+        this.syncTimerForCurrentMode();
         this.ensureTimer();
         this.crtEngine.invalidate();
         this.procBezel.invalidate();
@@ -5908,7 +6122,7 @@ class LCDPeakMeter {
                 props.flatMode, props.flatGradient, this.segments._gradStrips, props.segments
             );
         } else {
-            const geomSegments = props.flatMode ? 1 : (pSegmentsWithExtra(props));
+            const geomSegments = props.flatMode ? 1 : pSegmentsWithExtra(props);
             geometry = this.geometry.get(width, height, layout, geomSegments, theme, props.markerBorderSize, props.extraSegments, props.showMarkers, props.panelPad, props.padLeft, props.padTop, props.padRight, props.padBottom, props.meterRange, bezelInsets);
             
             if (geometry.vertical) {
@@ -6019,9 +6233,9 @@ class LCDPeakMeter {
         if (!font) return;
         const text = this.#notifyText;
         const white = GdiUtils.colour(255, 255, 255);
-        const measuredW = Math.ceil(gr.MeasureString(text, font, 0, 0, 9999, 9999).Width);
+        const measuredW = Math.ceil(gr.CalcTextWidth(text, font));
         const boxH = scaleDpi(24);
-        const boxW = Math.min(width - scaleDpi(20), Math.max(scaleDpi(130), measuredW + scaleDpi(24)));
+        const boxW = Math.max(10, Math.min(width - scaleDpi(20), Math.max(scaleDpi(130), measuredW + scaleDpi(24))));
         const bx = Math.floor((width - boxW) / 2);
         const by = height - scaleDpi(28);
         if (by < 0) return;
@@ -6040,6 +6254,7 @@ class LCDPeakMeter {
 
         this.resetStateTrackers();
         this.invalidateCaches({ geometry: true, spectrum: true, background: true, effect: true, foreground: true });
+        this.syncTimerForCurrentMode();
         this.ensureTimer();
         this.invalidate();
     }
@@ -6052,6 +6267,7 @@ class LCDPeakMeter {
     }
 
     applyCrtChange() {
+        this.#effectiveThemeKey = '';
         this.crtEngine.invalidate();
         this.procBezel.invalidate();
         this.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
@@ -6182,11 +6398,11 @@ class LCDPeakMeter {
             if (vkey === MeterConstants.VK_DOWN || vkey === MeterConstants.VK_LEFT) return this.onMouseWheel(-1);
         }
         if (ctrl && shift && !alt) {
-            if (vkey === 0x43) { this.toggleCrtMode(); return true; }                              // Ctrl+Shift+C
-            if (vkey === MeterConstants.VK_UP)    { this.cycleProcBezel(-1); return true; }        // Ctrl+Shift+Up
-            if (vkey === MeterConstants.VK_DOWN)  { this.cycleProcBezel(1);  return true; }        // Ctrl+Shift+Down
-            if (vkey === MeterConstants.VK_LEFT)  { this.cycleProcBezelFrameColor(-1); return true; } // Ctrl+Shift+Left
-            if (vkey === MeterConstants.VK_RIGHT) { this.cycleProcBezelFrameColor(1);  return true; } // Ctrl+Shift+Right
+            if (vkey === 0x43) { this.toggleCrtMode(); return true; }                                // Ctrl+Shift+C
+            if (vkey === MeterConstants.VK_UP)    { this.cycleProcBezel(-1); return true; }          // Ctrl+Shift+Up
+            if (vkey === MeterConstants.VK_DOWN)  { this.cycleProcBezel(1);  return true; }          // Ctrl+Shift+Down
+            if (vkey === MeterConstants.VK_LEFT)  { this.cycleProcBezelFrameColor(-1); return true; }// Ctrl+Shift+Left
+            if (vkey === MeterConstants.VK_RIGHT) { this.cycleProcBezelFrameColor(1);  return true; }// Ctrl+Shift+Right
         }
         if (ctrl && !shift && !alt) {
             if (vkey === MeterConstants.VK_UP) {
@@ -6452,5 +6668,6 @@ function on_script_unload() {
     try { meter?.bezelBmp?.Dispose(); } catch {}
     if (meter) meter.bezelBmp = null;
     _segmentTableCache.clear();
+    _fftBundleCache.clear();
     try { fonts.dispose(); } catch {}
 }
