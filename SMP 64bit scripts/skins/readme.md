@@ -78,7 +78,7 @@ Performance improvements. Procedural Bezels, CRT ModeMask. extra artwork not nee
 
 
 <details>
-<summary><strong>VolumeKnob</strong> — Updated 19 Dec 2026 v5.5</summary>
+<summary><strong>VolumeKnob</strong> — Updated 21 Dec 2026 v5.6</summary>
 
 ### Update Overview
 Fixed lit marks. Custom Themes and json save, Major update to themes. Added theme changer/sync button for lcd timerpro and peakmeter, also functions as a play indicator.
@@ -112,7 +112,7 @@ Place your custom images in the scripts/VolumeKnob folder.
 </details>
 
 <details>
-<summary><strong>PanelArt</strong> — Updated 19 Dec 2026 v5.5</summary>
+<summary><strong>PanelArt</strong> — Updated 21 Dec 2026 v5.6</summary>
 
 ### Update Overview
 Procedural Bezels, CRT ModeMask. Major Rewrite. Bezel and Overlay support. bug fix
@@ -150,7 +150,7 @@ Procedural Bezels, CRT ModeMask. Major Rewrite. Bezel and Overlay support. bug f
 </details>
 
 <details>
-<summary><strong>LCD TimerPro</strong> — Updated 19 Dec 2026 v3.2</summary>
+<summary><strong>LCD TimerPro</strong> — Updated 21 Dec 2026 v3.3</summary>
 
 ### Update Overview
 Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
@@ -211,7 +211,7 @@ Using SMP to do this causes the memory to grow and shrink a little, its not a bu
 </details>
 
 <details>
-<summary><strong>The Play Buttons</strong> — Updated 19 Dec 2026 V3.1</summary>
+<summary><strong>The Play Buttons</strong> — Updated 21 Dec 2026 V3.2</summary>
 
 bug fix's
 
