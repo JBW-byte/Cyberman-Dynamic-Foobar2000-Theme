@@ -233,6 +233,16 @@ bug fix's
 
 ---
 
+<details>
+<summary><strong>Library and Playlist Scripts</strong> — Updated 21 Dec 2026 V2.5</summary>
+
+### Update Overview
+Experimental Library and Playlist scripts, covers most basic features and custom additions. No plans to expand these any further, covers my needs, a lot of other options available.
+
+</details> 
+
+---
+
 ## Interface Controls
 
 | Control | Function |
