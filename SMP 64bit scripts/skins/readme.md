@@ -237,6 +237,9 @@ bug fix's
 <summary><strong>Library and Playlist Scripts</strong> — Updated 21 Dec 2026 V2.5</summary>
 
 ### Update Overview
+SMP_64_Library_Omni.js <br>
+SMP_64_PlayList_Omni.js
+
 Experimental Library and Playlist scripts, covers most basic features and custom additions. No plans to expand these any further, covers my needs, a lot of other options available.
 
 </details> 
