@@ -24,7 +24,7 @@ It features a **dynamic colour scheme based on album artwork**, custom playback 
 * Artwork blur panel
 * Multiple VU meter skins
 * Right-click configuration options on custom panels
-* 3 Themes
+* 4 Themes
 
 **Display notes:**
 
@@ -89,11 +89,23 @@ Added Biography-v1.4.2.mod.46, for artwork that downlaods a cover to your music 
   * [https://www.last.fm/api](https://www.last.fm/api)
 
 * A 2nd modular theme * `File → Preferences → Display → Default User Interface → Import Theme` Cyberman-Dynamic-V2.ftl
-* A 3rd OneRack theme, very minimal, low memory/resource usage* `File → Preferences → Display → Default User Interface → Import Theme` Cyberman-Dynamic-OneRack.ftl  
+* A 3rd OneRack theme, uses my custom Library and Playlist scripts. very minimal, low memory/CPU resource usage * `File → Preferences → Display → Default User Interface → Import Theme` Cyberman-Dynamic-OneRack.ftl  
 <p float="left">
   <img src="https://raw.githubusercontent.com/JBW-byte/Cyberman-Dynamic-Foobar2000-Theme/refs/heads/main/screenshots/Cyberman-Dynamic%20V2.png" width="49%" alt="Cyberman-Dynamic_v2" title="Cyberman-Dynamic-v2"/>
   <img src="https://raw.githubusercontent.com/JBW-byte/Cyberman-Dynamic-Foobar2000-Theme/refs/heads/main/screenshots/Cyberman-Dynamic-OneRack.png" width="49%" alt="Cyberman-Dynamic_OneRack" title="Cyberman-Dynamic-OneRack" />
 </p>  
+
+---
+* A 4th OmniRack theme, A Complete Skin, uses my custom Library and Playlist scripts. very minimal, low memory/CPU resource usage* `File → Preferences → Display → Default User Interface → Import Theme` Cyberman-OmniRack.ftl  
+
+![Main layout](https://raw.githubusercontent.com/JBW-byte/Cyberman-Dynamic-Foobar2000-Theme/refs/heads/main/screenshots/Cyberman-OmniRack.png)
+
+
+<p float="left">
+  <img src="https://raw.githubusercontent.com/JBW-byte/Cyberman-Dynamic-Foobar2000-Theme/refs/heads/main/screenshots/Cyberman-OmniRack-3.png" width="49%" />
+  <img src="https://raw.githubusercontent.com/JBW-byte/Cyberman-Dynamic-Foobar2000-Theme/refs/heads/main/screenshots/Cyberman-OmniRack-2.png"  width="49%" />
+</p>
+To cycle Library and Playlist theme, click on either panel, Ctrl + left or right arrow keys.
 
 ---
 
