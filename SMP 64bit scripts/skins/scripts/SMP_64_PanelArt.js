@@ -1,6 +1,6 @@
 ﻿'use strict';
 		   // ============== AUTHOR L.E.D. ============== \\
-		  // ==-== Panel Artwork and Trackinfo v5.5 ==-== \\
+		  // ==-== Panel Artwork and Trackinfo v5.6 ==-== \\
          // === Staged Resize + CRT Mode + Proc Bezels == \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit PanelArt', { 
     author: 'L.E.D.', 
-    version: '5.5',
+    version: '5.6',
     features: { grab_focus: true } 
 });
 
@@ -101,6 +101,9 @@ class GdiUtils {
     static resolveInstalledFont(name) {
         const clean = String(name ?? '').trim();
         if (!clean) return null;
+        if (typeof utils.CheckFont === 'function' && !utils.CheckFont(clean)) {
+            return null;
+        }
         if (typeof utils.ListFonts === 'function') {
             try {
                 const list = utils.ListFonts();
@@ -202,7 +205,7 @@ class MenuBuilder {
         );
 
         // Radio options use the menu's radio-check mechanism.
-        if (opts.radio) {
+        if (opts.radio && !opts.checked) {
             this.#menu.CheckMenuRadioItem(id, id, id);
         }
 
@@ -359,11 +362,11 @@ class SettingsSchema {
         { key: 'glitchEnabled',       prop: 'PA.GlitchEnabled',       type: 'bool',  def: true },
 
         { key: 'titleFontName',       prop: 'PA.TitleFontName',       type: 'str',   def: 'Segoe UI', nonEmpty: true },
-        { key: 'titleFontSize',       prop: 'PA.TitleFontSize',       type: 'int',   def: 28,     min: 12, max: 100 },
+        { key: 'titleFontSize',       prop: 'PA.TitleFontSize',       type: 'int',   def: 36,     min: 12, max: 100 },
         { key: 'artistFontName',      prop: 'PA.ArtistFontName',      type: 'str',   def: 'Segoe UI', nonEmpty: true },
-        { key: 'artistFontSize',      prop: 'PA.ArtistFontSize',      type: 'int',   def: 24,     min: 10, max: 80 },
+        { key: 'artistFontSize',      prop: 'PA.ArtistFontSize',      type: 'int',   def: 26,     min: 10, max: 80 },
         { key: 'extraFontName',       prop: 'PA.ExtraFontName',       type: 'str',   def: 'Segoe UI', nonEmpty: true },
-        { key: 'extraFontSize',       prop: 'PA.ExtraFontSize',       type: 'int',   def: 20,     min: 8,  max: 60 },
+        { key: 'extraFontSize',       prop: 'PA.ExtraFontSize',       type: 'int',   def: 22,     min: 8,  max: 60 },
 
         { key: 'textDisplayMode',     prop: 'PA.TextDisplayMode',     type: 'int',   def: 0,      min: 0,  max: 4 },
         { key: 'currentLcdTheme',     prop: 'PA.CurrentLcdTheme',     type: 'str',   def: 'Sony ES Blue' },
@@ -600,6 +603,7 @@ class ArtScanner {
             if (!Array.isArray(items)) return [];
             const dirs = [];
             for (let i = 0; i < items.length; i++) {
+                if (typeof items[i] !== 'string') continue;
                 const name = items[i].substring(items[i].lastIndexOf('\\') + 1);
                 if (name === '.' || name === '..') continue;
                 if (utils.IsDirectory(items[i])) dirs.push(items[i]);
@@ -880,6 +884,7 @@ class CrtOverlayEngine {
     #crtLayerBmp = null;
     #crtRawBmp   = null;
     #key         = '';
+    #failedKey   = '';
 
     static getPhosphor(config) {
         if (!config?.crtMode) return null;
@@ -1013,20 +1018,21 @@ class CrtOverlayEngine {
     }
 
     invalidate() {
-        this.#disposeLayer();
+        this.#disposeLayer(true);
     }
 
-    #disposeLayer() {
+    #disposeLayer(clearFail = true) {
         if (this.#crtRawBmp && typeof this.#crtRawBmp.Dispose === 'function') { try { this.#crtRawBmp.Dispose(); } catch {} }
         if (this.#crtLayerBmp && typeof this.#crtLayerBmp.Dispose === 'function') { try { this.#crtLayerBmp.Dispose(); } catch {} }
         this.#crtRawBmp = null;
         this.#crtLayerBmp = null;
         this.#key = '';
+        if (clearFail) this.#failedKey = '';
     }
 
     rebuildLayer(w, h, config) {
         if (!config?.crtMode || w <= 0 || h <= 0) {
-            this.#disposeLayer();
+            this.#disposeLayer(true);
             return;
         }
 
@@ -1046,8 +1052,9 @@ class CrtOverlayEngine {
 
         const key = `${w}|${h}|${dpi}|${phosphor}|${scanOn ? 1 : 0}|${scanLvl}|${maskType}|${bezelType}|${bezelSize}|${curvPct}|${vigLvl}|${glareOn ? 1 : 0}|${glowPct}`;
         if ((this.#crtRawBmp || this.#crtLayerBmp) && this.#key === key) return;
+        if (this.#failedKey === key) return;
 
-        this.#disposeLayer();
+        this.#disposeLayer(false);
 
         const curvNorm   = curvPct / 100;
         const inset      = bezelType >= 2 ? GdiUtils.scale(bezelSize) : 0;
@@ -1075,8 +1082,8 @@ class CrtOverlayEngine {
                 const colW      = Math.max(1, Math.round(dpi));
                 const triadW    = colW * 3;
                 const scanPitch = Math.max(3, Math.round([3, 4, 5][scanLvl] * dpi));
-                const tileW     = triadW * 16;
-                const tileH     = scanPitch * 24;
+                const tileW     = triadW * 48;
+                const tileH     = scanPitch * 40;
 
                 const scanAlpha = [48, 88, 136][scanLvl];
                 const maskAlpha = maskType === 3 ? 0 : ([14, 22, 30][scanLvl]);
@@ -1391,7 +1398,8 @@ class CrtOverlayEngine {
             }
 
             if (failed) {
-                this.#disposeLayer();
+                this.#failedKey = key;
+                this.#disposeLayer(false);
                 return;
             }
 
@@ -1401,8 +1409,10 @@ class CrtOverlayEngine {
                 try { this.#crtRawBmp = this.#crtLayerBmp.CreateRawBitmap(); } catch {}
             }
             this.#key = key;
+            this.#failedKey = '';
         } catch {
-            this.#disposeLayer();
+            this.#failedKey = key;
+            this.#disposeLayer(false);
         } finally {
             if (bmp       && typeof bmp.Dispose       === 'function') { try { bmp.Dispose();       } catch {} }
             if (tile      && typeof tile.Dispose      === 'function') { try { tile.Dispose();      } catch {} }
@@ -1436,7 +1446,7 @@ class CrtOverlayEngine {
     }
 
     dispose() {
-        this.#disposeLayer();
+        this.#disposeLayer(true);
     }
 }
 
@@ -1488,10 +1498,11 @@ class ProceduralBezelEngine {
         { name: 'Pure White',     color: GdiUtils.RGB(245, 248, 255) }
     ];
 
-    #layerBmp = null;
-    #rawBmp   = null;
-    #texTiles = new Map();
-    #key      = '';
+    #layerBmp  = null;
+    #rawBmp    = null;
+    #texTiles  = new Map();
+    #key       = '';
+    #failedKey = '';
 
     static getInsets(config) {
         const mode = GdiUtils.clamp(config?.procBezelMode | 0, 0, ProceduralBezelEngine.PRESET_NAMES.length - 1);
@@ -1536,14 +1547,19 @@ class ProceduralBezelEngine {
         try {
             if (kind === 'carbon') {
                 const c = Math.max(3, param | 0);
-                const n = c * 2;
+                const cell = c * 2;
+                const n = Math.max(cell, Math.floor(64 / cell) * cell);
                 img = gdi.CreateImage(n, n);
+                if (!img) throw new Error('Unable to create carbon tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain carbon graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 for (let y = 0; y < n; y++) {
+                    const cy = y % cell;
                     for (let x = 0; x < n; x++) {
-                        const warp = ((x < c) === (y < c));
-                        const u = warp ? (x % c) : (y % c);
+                        const cx = x % cell;
+                        const warp = ((cx < c) === (cy < c));
+                        const u = (warp ? cx : cy) % c;
                         const v = Math.sin(((u + 0.5) / c) * Math.PI);
                         const hi = Math.round(v * 38), lo = Math.round((1 - v) * 65);
                         if (lo > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.RGBA(0, 0, 0, lo));
@@ -1553,7 +1569,9 @@ class ProceduralBezelEngine {
             } else if (kind === 'brushed' || kind === 'brushedWarm') {
                 const n = 64;
                 img = gdi.CreateImage(n, n);
+                if (!img) throw new Error('Unable to create brushed tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain brushed graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 let seed = kind === 'brushedWarm' ? 1895 : 1974;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -1567,7 +1585,9 @@ class ProceduralBezelEngine {
                 const stepP = Math.max(2, param | 0);
                 const n = Math.max(48, Math.floor(64 / stepP) * stepP);
                 img = gdi.CreateImage(n, n);
+                if (!img) throw new Error('Unable to create stipple tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain stipple graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 let seed = kind === 'stipple' ? 2026 : 1889;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -1585,7 +1605,9 @@ class ProceduralBezelEngine {
             } else if (kind === 'frost') {
                 const n = 64;
                 img = gdi.CreateImage(n, n);
+                if (!img) throw new Error('Unable to create frost tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain frost graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 const col = GdiUtils.RGBA(255, 255, 255, 9);
                 for (let fy = 0; fy < n; fy += 2) {
@@ -1749,16 +1771,17 @@ class ProceduralBezelEngine {
         g.SetSmoothingMode(0);
     }
 
-    invalidate() {
+    invalidate(clearFail = true) {
         if (this.#rawBmp)   { try { this.#rawBmp.Dispose(); }   catch {} this.#rawBmp = null; }
         if (this.#layerBmp) { try { this.#layerBmp.Dispose(); } catch {} this.#layerBmp = null; }
         this.#key = '';
+        if (clearFail) this.#failedKey = '';
     }
 
     rebuild(w, h, config, resolvedAccent = null) {
         const mode = GdiUtils.clamp(config?.procBezelMode | 0, 0, ProceduralBezelEngine.PRESET_NAMES.length - 1);
         if (mode === 0 || w <= 16 || h <= 16) {
-            this.invalidate();
+            this.invalidate(true);
             return;
         }
 
@@ -1770,8 +1793,9 @@ class ProceduralBezelEngine {
         const key        = `${w}|${h}|${dpi}|${mode}|${sizeCfg}|${frameCol ?? 'native'}|${accentCol}|${uniform ? 1 : 0}`;
 
         if ((this.#rawBmp || this.#layerBmp) && this.#key === key) return;
+        if (this.#failedKey === key) return;
 
-        this.invalidate();
+        this.invalidate(false);
 
         const insets = ProceduralBezelEngine.getInsets(config);
         const inL = Math.min(insets.left,   Math.floor(w / 3));
@@ -1804,542 +1828,555 @@ class ProceduralBezelEngine {
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain bezel graphics');
 
+            frameBmp = gdi.CreateImage(w, h);
+            maskBmp  = gdi.CreateImage(w, h);
+            if (!frameBmp || !maskBmp) throw new Error('Unable to create bezel buffers');
+
+            let fg = frameBmp.GetGraphics();
+            let mg = maskBmp.GetGraphics();
+            if (!fg || !mg) {
+                if (fg) { try { frameBmp.ReleaseGraphics(fg); } catch {} }
+                if (mg) { try { maskBmp.ReleaseGraphics(mg); } catch {} }
+                throw new Error('Unable to obtain bezel sub-graphics');
+            }
+
+            let rad = Math.min(GdiUtils.scale(6), Math.floor(sw / 4), Math.floor(sh / 4));
             try {
-                frameBmp = gdi.CreateImage(w, h);
-                maskBmp  = gdi.CreateImage(w, h);
-
-                const fg = frameBmp.GetGraphics();
-                const mg = maskBmp.GetGraphics();
-                let rad = Math.min(GdiUtils.scale(6), Math.floor(sw / 4), Math.floor(sh / 4));
-                try {
-                    mg.FillSolidRect(0, 0, w, h, 0xFF000000);
-                    mg.SetSmoothingMode(2);
-
-                    if (mode === 1) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(188, 192, 198));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(216, 220, 226);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(158, 164, 172);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('brushed'), w, h, sx, sy, sw, sh);
-                            fg.FillSolidRect(0, 0, w, 1, GdiUtils.RGBA(255, 255, 255, 140));
-                            fg.FillSolidRect(0, h - 1, w, 1, GdiUtils.RGBA(0, 0, 0, 120));
-                        }
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 2) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(26, 28, 32));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(36, 38, 44);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(18, 20, 24);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            fg.FillSolidRect(0, 0, w, 1, GdiUtils.RGBA(255, 255, 255, 35));
-                            fg.FillSolidRect(0, h - 1, w, 1, GdiUtils.RGBA(0, 0, 0, 160));
-                        }
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 3) {
-                        if (uniform) {
-                            const railCol  = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.35) : GdiUtils.RGB(28, 28, 32);
-                            const woodBase = frameCol ? colMid : GdiUtils.RGB(78, 45, 26);
-                            fg.FillSolidRect(0, 0, w, h, railCol);
-                            fg.FillSolidRect(0, 0, inL, h, woodBase);
-                            fg.FillSolidRect(w - inR, 0, inR, h, woodBase);
-                        } else {
-                            const railTop = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.45) : GdiUtils.RGB(38, 38, 42);
-                            const railBot = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.25) : GdiUtils.RGB(20, 20, 24);
-                            fg.FillGradRect(0, 0, w, h, 90, railTop, railBot);
-                            const woodBase = frameCol ? colMid : GdiUtils.RGB(78, 45, 26);
-                            const woodHi   = frameCol ? colHi  : GdiUtils.RGB(116, 72, 42);
-                            const woodLo   = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.45) : GdiUtils.RGB(32, 16, 8);
-                            const drawWood = (wx, ww) => {
-                                fg.FillSolidRect(wx, 0, ww, h, woodBase);
-                                let seed = 1978 + wx;
-                                const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-                                for (let x = 0; x < ww; x++) {
-                                    const grain = Math.sin((x / Math.max(4, ww)) * Math.PI * 3 + rnd() * 0.4);
-                                    if (grain > 0.25) fg.FillSolidRect(wx + x, 0, 1, h, GdiUtils.setAlpha(woodHi, Math.round(grain * 65)));
-                                    else if (grain < -0.2) fg.FillSolidRect(wx + x, 0, 1, h, GdiUtils.setAlpha(woodLo, Math.round(-grain * 85)));
-                                }
-                                fg.FillGradRect(wx, 0, ww, h, 0, GdiUtils.RGBA(255, 220, 180, 18), GdiUtils.RGBA(0, 0, 0, 75));
-                            };
-                            drawWood(0, inL);
-                            drawWood(w - inR, inR);
-                        }
-                        rad = Math.min(GdiUtils.scale(3), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 4) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(28, 30, 34));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(34, 36, 40);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(24, 26, 30);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 24));
-                        }
-                        rad = Math.min(GdiUtils.scale(4), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 5) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(102, 108, 118));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(142, 148, 158);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(62, 66, 74);
-                            fg.FillGradRect(0, 0, w, h, 135, topC, botC);
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 70));
-                        }
-                        rad = Math.min(GdiUtils.scale(10), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 6) {
-                        const glassCol = frameCol ? ((0xFF000000 | colMid) >>> 0) : GdiUtils.RGB(12, 14, 18);
-                        fg.FillSolidRect(0, 0, w, h, glassCol);
-                        if (!uniform) {
-                            fg.FillGradRect(0, 0, w, Math.max(8, Math.floor(h * 0.45)), 120, GdiUtils.RGBA(255, 255, 255, 65), GdiUtils.RGBA(255, 255, 255, 0));
-                        }
-                        rad = Math.min(GdiUtils.scale(10), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 7) {
-                        const cyberBg = frameCol ? (uniform ? colMid : ProceduralBezelEngine.#scaleColor(frameCol, 0.72)) : GdiUtils.RGB(14, 16, 22);
-                        fg.FillSolidRect(0, 0, w, h, cyberBg);
-                        const cut = Math.min(GdiUtils.scale(14), Math.floor(sw / 5), Math.floor(sh / 5));
-                        const pts = ProceduralBezelEngine.#buildChamferPoly(sx, sy, sw, sh, cut);
-                        GdiUtils.fillPolygon(mg, 0xFFFFFFFF, 0, pts);
-                    } else if (mode === 8) {
-                        const carbonBg = frameCol ? (uniform ? colMid : ProceduralBezelEngine.#scaleColor(frameCol, 0.75)) : GdiUtils.RGB(22, 24, 28);
-                        fg.FillSolidRect(0, 0, w, h, carbonBg);
-                        if (!uniform) {
-                            const cell = GdiUtils.clamp(Math.round(GdiUtils.scale(4)), 3, 7);
-                            ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('carbon', cell), w, h, sx, sy, sw, sh);
-                        }
-                        rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 9) {
-                        const oledCol = frameCol ? ((0xFF000000 | colMid) >>> 0) : GdiUtils.RGB(8, 8, 10);
-                        fg.FillSolidRect(0, 0, w, h, oledCol);
-                        rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 10) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(42, 45, 52));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(52, 55, 62);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(34, 36, 42);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            fg.FillSolidRect(0, 0, w, 1, GdiUtils.RGBA(255, 255, 255, 42));
-                            fg.FillSolidRect(0, h - 1, w, 1, GdiUtils.RGBA(0, 0, 0, 150));
-                        }
-                        rad = Math.min(GdiUtils.scale(4), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 11) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(40, 30, 24));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(56, 42, 34);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(24, 18, 15);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            fg.FillGradRect(0, 0, w, h, 0, GdiUtils.RGBA(255, 225, 180, 14), GdiUtils.RGBA(0, 0, 0, 34));
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(0, 0, 0, 190));
-                        }
-                        const pts = ProceduralBezelEngine.#buildDecoPoly(sx, sy, sw, sh, decoStep2, decoStep1);
-                        GdiUtils.fillPolygon(mg, 0xFFFFFFFF, 0, pts);
-                    } else if (mode === 12) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(70, 74, 82));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(84, 88, 98);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(58, 62, 70);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 60));
-                        }
-                        if (inT >= GdiUtils.scale(6) && sw > GdiUtils.scale(24)) {
-                            const lineH = Math.max(1, Math.round(GdiUtils.scale(1.2)));
-                            const y1 = Math.max(2, Math.floor(inT * 0.28));
-                            const y2 = Math.min(inT - 2, Math.floor(inT * 0.56));
-                            fg.FillSolidRect(sx, y1, sw, lineH, GdiUtils.setAlpha(accentCol, 200));
-                            if (y2 > y1 + lineH) {
-                                fg.FillSolidRect(sx, y2, sw, lineH, GdiUtils.setAlpha(accentCol, 125));
-                            }
-                        }
-                        const pts = ProceduralBezelEngine.#buildHandheldPoly(sx, sy, sw, sh, hhRad, hhBrRad);
-                        GdiUtils.fillPolygon(mg, 0xFFFFFFFF, 0, pts);
-                    } else if (mode === 13) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(28, 30, 35));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(38, 40, 46);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(20, 22, 26);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            const stepP = Math.max(2, GdiUtils.scale(3));
-                            ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('stipple', stepP), w, h, sx, sy, sw, sh);
-                        }
-                        const brLen   = Math.min(Math.max(GdiUtils.scale(20), Math.round(Math.max(inL, inT) * 2.1)), Math.floor(w * 0.24), Math.floor(h * 0.24));
-                        const brThick = Math.max(GdiUtils.scale(5), Math.floor(Math.min(inL, inT) * 0.72));
-                        const metalHi = uniform ? (frameCol ? GdiUtils.blendWithWhite(colMid, 0.16) : GdiUtils.RGB(112, 118, 126)) : (frameCol ? GdiUtils.blendWithWhite(colMid, 0.28) : GdiUtils.RGB(145, 152, 162));
-                        const metalLo = uniform ? metalHi : (frameCol ? colLo : GdiUtils.RGB(78, 82, 90));
-                        const drawLBracket = (bx, by, dx, dy) => {
-                            const hx = dx > 0 ? bx : bx - brLen;
-                            const hy = dy > 0 ? by : by - brThick;
-                            const vx = dx > 0 ? bx : bx - brThick;
-                            const vy = dy > 0 ? by : by - brLen;
-                            if (uniform) {
-                                fg.FillSolidRect(hx, hy, brLen, brThick, metalHi);
-                                fg.FillSolidRect(vx, vy, brThick, brLen, metalHi);
-                            } else {
-                                fg.FillGradRect(hx, hy, brLen, brThick, 90, metalHi, metalLo);
-                                fg.FillGradRect(vx, vy, brThick, brLen, 0, metalHi, metalLo);
-                            }
-                            fg.DrawRect(hx, hy, brLen - 1, brThick - 1, 1, GdiUtils.RGBA(0, 0, 0, 150));
-                            fg.DrawRect(vx, vy, brThick - 1, brLen - 1, 1, GdiUtils.RGBA(0, 0, 0, 150));
-                        };
-                        drawLBracket(0, 0, 1, 1);
-                        drawLBracket(w, 0, -1, 1);
-                        drawLBracket(0, h, 1, -1);
-                        drawLBracket(w, h, -1, -1);
-                        rad = Math.min(GdiUtils.scale(4), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 14) {
-                        const baseCol = frameCol ? colMid : GdiUtils.RGB(212, 204, 184);
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, baseCol);
-                        } else {
-                            const topP    = GdiUtils.blendWithWhite(baseCol, 0.16);
-                            const leftP   = GdiUtils.blendWithWhite(baseCol, 0.06);
-                            const rightP  = ProceduralBezelEngine.#scaleColor(baseCol, 0.84);
-                            const botP    = ProceduralBezelEngine.#scaleColor(baseCol, 0.68);
-                            GdiUtils.fillPolygon(fg, topP,   0, [0, 0,  w, 0,  sx + sw, sy,  sx, sy]);
-                            GdiUtils.fillPolygon(fg, leftP,  0, [0, 0,  sx, sy,  sx, sy + sh,  0, h]);
-                            GdiUtils.fillPolygon(fg, rightP, 0, [w, 0,  w, h,  sx + sw, sy + sh,  sx + sw, sy]);
-                            GdiUtils.fillPolygon(fg, botP,   0, [0, h,  sx, sy + sh,  sx + sw, sy + sh,  w, h]);
-                            fg.SetSmoothingMode(2);
-                            fg.DrawLine(0, 0, sx, sy, 1, GdiUtils.RGBA(255, 255, 255, 70));
-                            fg.DrawLine(w, 0, sx + sw, sy, 1, GdiUtils.RGBA(0, 0, 0, 45));
-                            fg.DrawLine(0, h, sx, sy + sh, 1, GdiUtils.RGBA(0, 0, 0, 55));
-                            fg.DrawLine(w, h, sx + sw, sy + sh, 1, GdiUtils.RGBA(0, 0, 0, 75));
-                            fg.SetSmoothingMode(0);
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 85));
-                        }
-                        rad = Math.min(GdiUtils.scale(3), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 15) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(35, 36, 39));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(42, 43, 46);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(28, 29, 32);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            const stepP = Math.max(2, GdiUtils.scale(2));
-                            ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('mat', stepP), w, h, sx, sy, sw, sh);
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 24));
-                        }
-                        mg.SetSmoothingMode(0);
-                        mg.FillSolidRect(sx, sy, sw, sh, 0xFFFFFFFF);
-                    } else if (mode === 16) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(30, 32, 36));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(36, 38, 42);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(24, 26, 30);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 28));
-                        }
-                        rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
-                        fg.SetSmoothingMode(2);
-                        fg.FillRoundRect(sx - collarW, sy - collarW, sw + collarW * 2, sh + collarW * 2, rad + collarW, rad + collarW, GdiUtils.setAlpha(accentCol, 240));
-                        fg.SetSmoothingMode(0);
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 17) {
-                        const frostCol = frameCol ? ((0xFF000000 | colMid) >>> 0) : GdiUtils.RGB(18, 22, 28);
-                        fg.FillSolidRect(0, 0, w, h, frostCol);
-                        if (!uniform) {
-                            ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('frost'), w, h, sx, sy, sw, sh);
-                            fg.FillGradRect(0, 0, w, Math.max(8, Math.floor(h * 0.4)), 120, GdiUtils.RGBA(255, 255, 255, 55), GdiUtils.RGBA(255, 255, 255, 0));
-                        }
-                        rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 18) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(10, 11, 13));
-                        } else {
-                            const topC = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.55) : GdiUtils.RGB(14, 15, 18);
-                            const botC = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.30) : GdiUtils.RGB(6, 7, 9);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            fg.FillGradRect(0, 0, w, Math.max(10, Math.floor(h * 0.5)), 125, GdiUtils.RGBA(255, 255, 255, 34), GdiUtils.RGBA(255, 255, 255, 0));
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(225, 232, 240, 175));
-                            fg.DrawRect(1, 1, w - 3, h - 3, 1, GdiUtils.RGBA(0, 0, 0, 180));
-                        }
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    } else if (mode === 19) {
-                        if (uniform) {
-                            fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(84, 56, 37));
-                        } else {
-                            const topC = frameCol ? colHi : GdiUtils.RGB(108, 72, 48);
-                            const botC = frameCol ? colLo : GdiUtils.RGB(62, 40, 26);
-                            fg.FillGradRect(0, 0, w, h, 90, topC, botC);
-                            ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('brushedWarm'), w, h, sx, sy, sw, sh);
-                            fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(20, 12, 8, 200));
-                        }
-                        rad = Math.min(GdiUtils.scale(5), Math.floor(sw / 4), Math.floor(sh / 4));
-                        mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
-                    }
-
-                    mg.SetSmoothingMode(0);
-                } finally {
-                    frameBmp.ReleaseGraphics(fg);
-                    maskBmp.ReleaseGraphics(mg);
-                }
-
-                frameBmp.ApplyMask(maskBmp);
-                g.SetInterpolationMode(3);
-                g.DrawImage(frameBmp, 0, 0, w, h, 0, 0, w, h, 0, frameAlpha);
-
-                g.SetSmoothingMode(2);
-                const radBase = (mode === 5 || mode === 6) ? 10
-                    : ((mode === 8 || mode === 9 || mode === 16 || mode === 17) ? 8
-                    : ((mode === 19) ? 5
-                    : ((mode === 4 || mode === 10 || mode === 13) ? 4
-                    : ((mode === 3 || mode === 14) ? 3 : 6))));
-                rad = Math.min(GdiUtils.scale(radBase), Math.floor(sw / 4), Math.floor(sh / 4));
+                mg.FillSolidRect(0, 0, w, h, 0xFF000000);
+                mg.SetSmoothingMode(2);
 
                 if (mode === 1) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(20, 22, 26, 225));
-                    if (!uniform) {
-                        g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, 1, GdiUtils.RGBA(255, 255, 255, 110));
-                    }
-                    if (inL >= GdiUtils.scale(10) && inT >= GdiUtils.scale(10)) {
-                        const sr = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.28)));
-                        const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
-                        ProceduralBezelEngine.#drawCornerScrew(g, ox, oy, sr, false, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, w - ox, oy, sr, false, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, ox, h - oy, sr, false, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, w - ox, h - oy, sr, false, uniform);
-                    }
-                } else if (mode === 2) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(0, 0, 0, 220));
-                    const pinOff = Math.max(2, Math.min(GdiUtils.scale(3), Math.floor(Math.min(inL, inT) * 0.3)));
-                    g.DrawRoundRect(sx - pinOff, sy - pinOff, sw + pinOff * 2, sh + pinOff * 2, rad + pinOff, rad + pinOff, Math.max(1, GdiUtils.scale(1.2)), GdiUtils.setAlpha(accentCol, 220));
-                } else if (mode === 3) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(12, 8, 5, 210));
-                    g.DrawLine(inL, 0, inL, h, 1, GdiUtils.RGBA(0, 0, 0, 170));
-                    g.DrawLine(w - inR, 0, w - inR, h, 1, GdiUtils.RGBA(0, 0, 0, 170));
-                } else if (mode === 4) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(0, 0, 0, 230));
-                    if (!uniform) {
-                        g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, 1, GdiUtils.RGBA(255, 255, 255, 32));
-                    }
-                    if (inL >= GdiUtils.scale(10) && inT >= GdiUtils.scale(10)) {
-                        const sr = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.30)));
-                        const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
-                        ProceduralBezelEngine.#drawCornerScrew(g, ox, oy, sr, true, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, w - ox, oy, sr, true, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, ox, h - oy, sr, true, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, w - ox, h - oy, sr, true, uniform);
-                    }
-                } else if (mode === 5) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(18, 20, 24, 210));
-                    if (!uniform) {
-                        g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, 1, GdiUtils.RGBA(255, 255, 255, 105));
-                    }
-                } else if (mode === 6) {
-                    if (!uniform) {
-                        g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(255, 255, 255, 80));
-                        g.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 55));
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(188, 192, 198));
                     } else {
-                        g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(0, 0, 0, 140));
+                        const topC = frameCol ? colHi : GdiUtils.RGB(216, 220, 226);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(158, 164, 172);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('brushed'), w, h, sx, sy, sw, sh);
+                        fg.FillSolidRect(0, 0, w, 1, GdiUtils.RGBA(255, 255, 255, 140));
+                        fg.FillSolidRect(0, h - 1, w, 1, GdiUtils.RGBA(0, 0, 0, 120));
                     }
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 2) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(26, 28, 32));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(36, 38, 44);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(18, 20, 24);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        fg.FillSolidRect(0, 0, w, 1, GdiUtils.RGBA(255, 255, 255, 35));
+                        fg.FillSolidRect(0, h - 1, w, 1, GdiUtils.RGBA(0, 0, 0, 160));
+                    }
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 3) {
+                    if (uniform) {
+                        const railCol  = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.35) : GdiUtils.RGB(28, 28, 32);
+                        const woodBase = frameCol ? colMid : GdiUtils.RGB(78, 45, 26);
+                        fg.FillSolidRect(0, 0, w, h, railCol);
+                        fg.FillSolidRect(0, 0, inL, h, woodBase);
+                        fg.FillSolidRect(w - inR, 0, inR, h, woodBase);
+                    } else {
+                        const railTop = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.45) : GdiUtils.RGB(38, 38, 42);
+                        const railBot = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.25) : GdiUtils.RGB(20, 20, 24);
+                        fg.FillGradRect(0, 0, w, h, 90, railTop, railBot);
+                        const woodBase = frameCol ? colMid : GdiUtils.RGB(78, 45, 26);
+                        const woodHi   = frameCol ? colHi  : GdiUtils.RGB(116, 72, 42);
+                        const woodLo   = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.45) : GdiUtils.RGB(32, 16, 8);
+                        const drawWood = (wx, ww) => {
+                            fg.FillSolidRect(wx, 0, ww, h, woodBase);
+                            let seed = 1978 + wx;
+                            const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+                            for (let x = 0; x < ww; x++) {
+                                const grain = Math.sin((x / Math.max(4, ww)) * Math.PI * 3 + rnd() * 0.4);
+                                if (grain > 0.25) fg.FillSolidRect(wx + x, 0, 1, h, GdiUtils.setAlpha(woodHi, Math.round(grain * 65)));
+                                else if (grain < -0.2) fg.FillSolidRect(wx + x, 0, 1, h, GdiUtils.setAlpha(woodLo, Math.round(-grain * 85)));
+                            }
+                            fg.FillGradRect(wx, 0, ww, h, 0, GdiUtils.RGBA(255, 220, 180, 18), GdiUtils.RGBA(0, 0, 0, 75));
+                        };
+                        drawWood(0, inL);
+                        drawWood(w - inR, inR);
+                    }
+                    rad = Math.min(GdiUtils.scale(3), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 4) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(28, 30, 34));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(34, 36, 40);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(24, 26, 30);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 24));
+                    }
+                    rad = Math.min(GdiUtils.scale(4), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 5) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(102, 108, 118));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(142, 148, 158);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(62, 66, 74);
+                        fg.FillGradRect(0, 0, w, h, 135, topC, botC);
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 70));
+                    }
+                    rad = Math.min(GdiUtils.scale(10), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 6) {
+                    const glassCol = frameCol ? ((0xFF000000 | colMid) >>> 0) : GdiUtils.RGB(12, 14, 18);
+                    fg.FillSolidRect(0, 0, w, h, glassCol);
+                    if (!uniform) {
+                        fg.FillGradRect(0, 0, w, Math.max(8, Math.floor(h * 0.45)), 120, GdiUtils.RGBA(255, 255, 255, 65), GdiUtils.RGBA(255, 255, 255, 0));
+                    }
+                    rad = Math.min(GdiUtils.scale(10), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
                 } else if (mode === 7) {
+                    const cyberBg = frameCol ? (uniform ? colMid : ProceduralBezelEngine.#scaleColor(frameCol, 0.72)) : GdiUtils.RGB(14, 16, 22);
+                    fg.FillSolidRect(0, 0, w, h, cyberBg);
                     const cut = Math.min(GdiUtils.scale(14), Math.floor(sw / 5), Math.floor(sh / 5));
                     const pts = ProceduralBezelEngine.#buildChamferPoly(sx, sy, sw, sh, cut);
-                    if (!uniform) {
-                        GdiUtils.drawPolygon(g, GdiUtils.setAlpha(accentCol, 70), Math.max(3, GdiUtils.scale(4)), pts);
-                    }
-                    GdiUtils.drawPolygon(g, GdiUtils.setAlpha(accentCol, 225), Math.max(1, GdiUtils.scale(1.5)), pts);
+                    GdiUtils.fillPolygon(mg, 0xFFFFFFFF, 0, pts);
                 } else if (mode === 8) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(0, 0, 0, 210));
-                    g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, Math.max(1, GdiUtils.scale(1.2)), GdiUtils.setAlpha(accentCol, 185));
+                    const carbonBg = frameCol ? (uniform ? colMid : ProceduralBezelEngine.#scaleColor(frameCol, 0.75)) : GdiUtils.RGB(22, 24, 28);
+                    fg.FillSolidRect(0, 0, w, h, carbonBg);
+                    if (!uniform) {
+                        const cell = GdiUtils.clamp(Math.round(GdiUtils.scale(4)), 3, 7);
+                        ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('carbon', cell), w, h, sx, sy, sw, sh);
+                    }
+                    rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
                 } else if (mode === 9) {
-                    if (!uniform) {
-                        g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(255, 255, 255, 28));
-                    } else {
-                        g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(0, 0, 0, 140));
-                    }
+                    const oledCol = frameCol ? ((0xFF000000 | colMid) >>> 0) : GdiUtils.RGB(8, 8, 10);
+                    fg.FillSolidRect(0, 0, w, h, oledCol);
+                    rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
                 } else if (mode === 10) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(10, 11, 14, 235));
-                    const stepOff = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.35)));
-                    g.DrawRoundRect(sx - stepOff, sy - stepOff, sw + stepOff * 2, sh + stepOff * 2, rad + stepOff, rad + stepOff, 1, GdiUtils.RGBA(0, 0, 0, 130));
-                    if (!uniform) {
-                        g.DrawRoundRect(sx - stepOff - 1, sy - stepOff - 1, sw + stepOff * 2 + 2, sh + stepOff * 2 + 2, rad + stepOff + 1, rad + stepOff + 1, 1, GdiUtils.RGBA(255, 255, 255, 22));
-                    }
-                } else if (mode === 11) {
-                    const pts = ProceduralBezelEngine.#buildDecoPoly(sx, sy, sw, sh, decoStep2, decoStep1);
-                    GdiUtils.drawPolygon(g, GdiUtils.RGBA(10, 6, 4, 230), Math.max(2, GdiUtils.scale(2)), pts);
-                    const inlayOff = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.32)));
-                    const inlayPts = ProceduralBezelEngine.#buildDecoPoly(sx - inlayOff, sy - inlayOff, sw + inlayOff * 2, sh + inlayOff * 2, decoStep2, decoStep1);
-                    GdiUtils.drawPolygon(g, GdiUtils.setAlpha(accentCol, 210), Math.max(1, GdiUtils.scale(1.2)), inlayPts);
-                    g.DrawRect(1, 1, w - 3, h - 3, 1, GdiUtils.setAlpha(accentCol, 105));
-                    if (inL >= GdiUtils.scale(10) && inT >= GdiUtils.scale(10)) {
-                        const sr = Math.max(2, Math.min(GdiUtils.scale(3.5), Math.floor(Math.min(inL, inT) * 0.26)));
-                        const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
-                        ProceduralBezelEngine.#drawBrassStud(g, ox, oy, sr, accentCol, uniform);
-                        ProceduralBezelEngine.#drawBrassStud(g, w - ox, oy, sr, accentCol, uniform);
-                        ProceduralBezelEngine.#drawBrassStud(g, ox, h - oy, sr, accentCol, uniform);
-                        ProceduralBezelEngine.#drawBrassStud(g, w - ox, h - oy, sr, accentCol, uniform);
-                    }
-                } else if (mode === 12) {
-                    const pts = ProceduralBezelEngine.#buildHandheldPoly(sx, sy, sw, sh, hhRad, hhBrRad);
-                    GdiUtils.drawPolygon(g, GdiUtils.RGBA(18, 20, 24, 225), Math.max(2, GdiUtils.scale(2)), pts);
-                    if (!uniform) {
-                        GdiUtils.drawPolygon(g, GdiUtils.RGBA(255, 255, 255, 45), 1, pts);
-                    }
-                } else if (mode === 13) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(0, 0, 0, 235));
-                    g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, Math.max(1, GdiUtils.scale(1.2)), GdiUtils.setAlpha(accentCol, 200));
-                    if (inL >= GdiUtils.scale(8) && inT >= GdiUtils.scale(8)) {
-                        const sr = Math.max(2, Math.min(GdiUtils.scale(3.5), Math.floor(Math.min(inL, inT) * 0.28)));
-                        const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
-                        ProceduralBezelEngine.#drawCornerScrew(g, ox, oy, sr, true, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, w - ox, oy, sr, true, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, ox, h - oy, sr, true, uniform);
-                        ProceduralBezelEngine.#drawCornerScrew(g, w - ox, h - oy, sr, true, uniform);
-                    }
-                } else if (mode === 14) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(20, 18, 15, 215));
-                    if (!uniform) {
-                        g.DrawLine(sx + rad, sy + sh, sx + sw - rad, sy + sh, 1, GdiUtils.RGBA(255, 255, 255, 95));
-                        g.DrawLine(sx + sw, sy + rad, sx + sw, sy + sh - rad, 1, GdiUtils.RGBA(255, 255, 255, 50));
-                    }
-                } else if (mode === 15) {
-                    const bevelW = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.35)));
-                    g.SetSmoothingMode(0);
                     if (uniform) {
-                        const uniBevel = GdiUtils.RGBA(225, 222, 214, 238);
-                        GdiUtils.fillPolygon(g, uniBevel, 0, [sx - bevelW, sy - bevelW, sx + sw + bevelW, sy - bevelW, sx + sw, sy, sx, sy]);
-                        GdiUtils.fillPolygon(g, uniBevel, 0, [sx - bevelW, sy - bevelW, sx, sy, sx, sy + sh, sx - bevelW, sy + sh + bevelW]);
-                        GdiUtils.fillPolygon(g, uniBevel, 0, [sx, sy + sh, sx + sw, sy + sh, sx + sw + bevelW, sy + sh + bevelW, sx - bevelW, sy + sh + bevelW]);
-                        GdiUtils.fillPolygon(g, uniBevel, 0, [sx + sw, sy, sx + sw + bevelW, sy - bevelW, sx + sw + bevelW, sy + sh + bevelW, sx + sw, sy + sh]);
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(42, 45, 52));
                     } else {
-                        GdiUtils.fillPolygon(g, GdiUtils.RGBA(205, 201, 190, 225), 0, [sx - bevelW, sy - bevelW, sx + sw + bevelW, sy - bevelW, sx + sw, sy, sx, sy]);
-                        GdiUtils.fillPolygon(g, GdiUtils.RGBA(222, 218, 208, 235), 0, [sx - bevelW, sy - bevelW, sx, sy, sx, sy + sh, sx - bevelW, sy + sh + bevelW]);
-                        GdiUtils.fillPolygon(g, GdiUtils.RGBA(246, 243, 236, 248), 0, [sx, sy + sh, sx + sw, sy + sh, sx + sw + bevelW, sy + sh + bevelW, sx - bevelW, sy + sh + bevelW]);
-                        GdiUtils.fillPolygon(g, GdiUtils.RGBA(234, 231, 222, 238), 0, [sx + sw, sy, sx + sw + bevelW, sy - bevelW, sx + sw + bevelW, sy + sh + bevelW, sx + sw, sy + sh]);
+                        const topC = frameCol ? colHi : GdiUtils.RGB(52, 55, 62);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(34, 36, 42);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        fg.FillSolidRect(0, 0, w, 1, GdiUtils.RGBA(255, 255, 255, 42));
+                        fg.FillSolidRect(0, h - 1, w, 1, GdiUtils.RGBA(0, 0, 0, 150));
                     }
-                    g.DrawRect(sx - bevelW, sy - bevelW, sw + bevelW * 2, sh + bevelW * 2, 1, GdiUtils.RGBA(0, 0, 0, 150));
-                    g.DrawRect(sx, sy, sw, sh, 1, GdiUtils.RGBA(0, 0, 0, 200));
-                    if (!uniform && sw > 8 && sh > 8) {
-                        g.FillSolidRect(sx + 1, sy + 1, sw - 2, 1, GdiUtils.RGBA(0, 0, 0, 75));
-                        g.FillSolidRect(sx + 1, sy + 2, 1, sh - 3, GdiUtils.RGBA(0, 0, 0, 75));
-                        g.FillSolidRect(sx + 2, sy + 2, sw - 4, 1, GdiUtils.RGBA(0, 0, 0, 32));
-                        g.FillSolidRect(sx + 2, sy + 3, 1, sh - 5, GdiUtils.RGBA(0, 0, 0, 32));
+                    rad = Math.min(GdiUtils.scale(4), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 11) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(40, 30, 24));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(56, 42, 34);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(24, 18, 15);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        fg.FillGradRect(0, 0, w, h, 0, GdiUtils.RGBA(255, 225, 180, 14), GdiUtils.RGBA(0, 0, 0, 34));
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(0, 0, 0, 190));
                     }
-                } else if (mode === 16) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(1.5, GdiUtils.scale(1.5)), GdiUtils.RGBA(0, 0, 0, 215));
-                    g.DrawRoundRect(sx - collarW, sy - collarW, sw + collarW * 2, sh + collarW * 2, rad + collarW, rad + collarW, 1, GdiUtils.RGBA(0, 0, 0, 155));
-                } else if (mode === 17) {
-                    const maxGlow = Math.max(1, Math.min(inL, inR, inT, inB));
-                    const w1 = Math.min(maxGlow, Math.max(3, GdiUtils.scale(5)));
-                    const w2 = Math.min(maxGlow, Math.max(2, GdiUtils.scale(3)));
-                    const w3 = Math.min(maxGlow, Math.max(1, GdiUtils.scale(1.5)));
-                    const drawOutwardGlow = (gw, alphaVal) => {
-                        const half = gw * 0.5;
-                        g.DrawRoundRect(sx - half, sy - half, sw + gw, sh + gw, rad + half, rad + half, gw, GdiUtils.setAlpha(accentCol, alphaVal));
+                    const pts = ProceduralBezelEngine.#buildDecoPoly(sx, sy, sw, sh, decoStep2, decoStep1);
+                    GdiUtils.fillPolygon(mg, 0xFFFFFFFF, 0, pts);
+                } else if (mode === 12) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(70, 74, 82));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(84, 88, 98);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(58, 62, 70);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 60));
+                    }
+                    if (inT >= GdiUtils.scale(6) && sw > GdiUtils.scale(24)) {
+                        const lineH = Math.max(1, Math.round(GdiUtils.scale(1.2)));
+                        const y1 = Math.max(2, Math.floor(inT * 0.28));
+                        const y2 = Math.min(inT - 2, Math.floor(inT * 0.56));
+                        fg.FillSolidRect(sx, y1, sw, lineH, GdiUtils.setAlpha(accentCol, 200));
+                        if (y2 > y1 + lineH) {
+                            fg.FillSolidRect(sx, y2, sw, lineH, GdiUtils.setAlpha(accentCol, 125));
+                        }
+                    }
+                    const pts = ProceduralBezelEngine.#buildHandheldPoly(sx, sy, sw, sh, hhRad, hhBrRad);
+                    GdiUtils.fillPolygon(mg, 0xFFFFFFFF, 0, pts);
+                } else if (mode === 13) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(28, 30, 35));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(38, 40, 46);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(20, 22, 26);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        const stepP = Math.max(2, GdiUtils.scale(3));
+                        ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('stipple', stepP), w, h, sx, sy, sw, sh);
+                    }
+                    const brLen   = Math.min(Math.max(GdiUtils.scale(20), Math.round(Math.max(inL, inT) * 2.1)), Math.floor(w * 0.24), Math.floor(h * 0.24));
+                    const brThick = Math.max(GdiUtils.scale(5), Math.floor(Math.min(inL, inT) * 0.72));
+                    const metalHi = uniform ? (frameCol ? GdiUtils.blendWithWhite(colMid, 0.16) : GdiUtils.RGB(112, 118, 126)) : (frameCol ? GdiUtils.blendWithWhite(colMid, 0.28) : GdiUtils.RGB(145, 152, 162));
+                    const metalLo = uniform ? metalHi : (frameCol ? colLo : GdiUtils.RGB(78, 82, 90));
+                    const drawLBracket = (bx, by, dx, dy) => {
+                        const hx = dx > 0 ? bx : bx - brLen;
+                        const hy = dy > 0 ? by : by - brThick;
+                        const vx = dx > 0 ? bx : bx - brThick;
+                        const vy = dy > 0 ? by : by - brLen;
+                        if (uniform) {
+                            fg.FillSolidRect(hx, hy, brLen, brThick, metalHi);
+                            fg.FillSolidRect(vx, vy, brThick, brLen, metalHi);
+                        } else {
+                            fg.FillGradRect(hx, hy, brLen, brThick, 90, metalHi, metalLo);
+                            fg.FillGradRect(vx, vy, brThick, brLen, 0, metalHi, metalLo);
+                        }
+                        fg.DrawRect(hx, hy, brLen - 1, brThick - 1, 1, GdiUtils.RGBA(0, 0, 0, 150));
+                        fg.DrawRect(vx, vy, brThick - 1, brLen - 1, 1, GdiUtils.RGBA(0, 0, 0, 150));
                     };
-                    drawOutwardGlow(w1, 24);
-                    drawOutwardGlow(w2, 45);
-                    drawOutwardGlow(w3, 80);
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(1.5, GdiUtils.scale(1.5)), GdiUtils.setAlpha(accentCol, 235));
-                    if (!uniform) {
-                        g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(255, 255, 255, 130));
+                    drawLBracket(0, 0, 1, 1);
+                    drawLBracket(w, 0, -1, 1);
+                    drawLBracket(0, h, 1, -1);
+                    drawLBracket(w, h, -1, -1);
+                    rad = Math.min(GdiUtils.scale(4), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 14) {
+                    const baseCol = frameCol ? colMid : GdiUtils.RGB(212, 204, 184);
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, baseCol);
+                    } else {
+                        const topP    = GdiUtils.blendWithWhite(baseCol, 0.16);
+                        const leftP   = GdiUtils.blendWithWhite(baseCol, 0.06);
+                        const rightP  = ProceduralBezelEngine.#scaleColor(baseCol, 0.84);
+                        const botP    = ProceduralBezelEngine.#scaleColor(baseCol, 0.68);
+                        GdiUtils.fillPolygon(fg, topP,   0, [0, 0,  w, 0,  sx + sw, sy,  sx, sy]);
+                        GdiUtils.fillPolygon(fg, leftP,  0, [0, 0,  sx, sy,  sx, sy + sh,  0, h]);
+                        GdiUtils.fillPolygon(fg, rightP, 0, [w, 0,  w, h,  sx + sw, sy + sh,  sx + sw, sy]);
+                        GdiUtils.fillPolygon(fg, botP,   0, [0, h,  sx, sy + sh,  sx + sw, sy + sh,  w, h]);
+                        fg.SetSmoothingMode(2);
+                        fg.DrawLine(0, 0, sx, sy, 1, GdiUtils.RGBA(255, 255, 255, 70));
+                        fg.DrawLine(w, 0, sx + sw, sy, 1, GdiUtils.RGBA(0, 0, 0, 45));
+                        fg.DrawLine(0, h, sx, sy + sh, 1, GdiUtils.RGBA(0, 0, 0, 55));
+                        fg.DrawLine(w, h, sx + sw, sy + sh, 1, GdiUtils.RGBA(0, 0, 0, 75));
+                        fg.SetSmoothingMode(0);
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 85));
                     }
-                    g.SetSmoothingMode(0);
-                    g.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.setAlpha(accentCol, 120));
-                    g.SetSmoothingMode(2);
+                    rad = Math.min(GdiUtils.scale(3), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 15) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(35, 36, 39));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(42, 43, 46);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(28, 29, 32);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        const stepP = Math.max(2, GdiUtils.scale(2));
+                        ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('mat', stepP), w, h, sx, sy, sw, sh);
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 24));
+                    }
+                    mg.SetSmoothingMode(0);
+                    mg.FillSolidRect(sx, sy, sw, sh, 0xFFFFFFFF);
+                } else if (mode === 16) {
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(30, 32, 36));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(36, 38, 42);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(24, 26, 30);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 28));
+                    }
+                    rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
+                    fg.SetSmoothingMode(2);
+                    fg.FillRoundRect(sx - collarW, sy - collarW, sw + collarW * 2, sh + collarW * 2, rad + collarW, rad + collarW, GdiUtils.setAlpha(accentCol, 240));
+                    fg.SetSmoothingMode(0);
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
+                } else if (mode === 17) {
+                    const frostCol = frameCol ? ((0xFF000000 | colMid) >>> 0) : GdiUtils.RGB(18, 22, 28);
+                    fg.FillSolidRect(0, 0, w, h, frostCol);
+                    if (!uniform) {
+                        ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('frost'), w, h, sx, sy, sw, sh);
+                        fg.FillGradRect(0, 0, w, Math.max(8, Math.floor(h * 0.4)), 120, GdiUtils.RGBA(255, 255, 255, 55), GdiUtils.RGBA(255, 255, 255, 0));
+                    }
+                    rad = Math.min(GdiUtils.scale(8), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
                 } else if (mode === 18) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(0, 0, 0, 235));
-                    const off = Math.max(2, GdiUtils.scale(2));
-                    g.DrawRoundRect(sx - off, sy - off, sw + off * 2, sh + off * 2, rad + off, rad + off, Math.max(1.5, GdiUtils.scale(1.8)), GdiUtils.RGB(190, 196, 206));
-                    if (!uniform) {
-                        g.DrawRoundRect(sx - off - 1, sy - off - 1, sw + off * 2 + 2, sh + off * 2 + 2, rad + off + 1, rad + off + 1, 1, GdiUtils.RGBA(255, 255, 255, 110));
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(10, 11, 13));
+                    } else {
+                        const topC = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.55) : GdiUtils.RGB(14, 15, 18);
+                        const botC = frameCol ? ProceduralBezelEngine.#scaleColor(frameCol, 0.30) : GdiUtils.RGB(6, 7, 9);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        fg.FillGradRect(0, 0, w, Math.max(10, Math.floor(h * 0.5)), 125, GdiUtils.RGBA(255, 255, 255, 34), GdiUtils.RGBA(255, 255, 255, 0));
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(225, 232, 240, 175));
+                        fg.DrawRect(1, 1, w - 3, h - 3, 1, GdiUtils.RGBA(0, 0, 0, 180));
                     }
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
                 } else if (mode === 19) {
-                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(12, 8, 5, 230));
-                    const trimOff = Math.max(2, Math.min(GdiUtils.scale(3), Math.floor(Math.min(inL, inT) * 0.25)));
-                    g.DrawRoundRect(sx - trimOff, sy - trimOff, sw + trimOff * 2, sh + trimOff * 2, rad + trimOff, rad + trimOff, 1, GdiUtils.setAlpha(accentCol, 150));
-                    if (inL >= GdiUtils.scale(8) && inT >= GdiUtils.scale(8)) {
-                        const sr = Math.max(1.5, Math.min(GdiUtils.scale(3), Math.floor(Math.min(inL, inT) * 0.24)));
-                        const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
-                        const rivetCol = frameCol ? (uniform ? colMid : GdiUtils.blendWithWhite(colMid, 0.25)) : GdiUtils.RGB(196, 148, 96);
-                        ProceduralBezelEngine.#drawBrassStud(g, ox, oy, sr, rivetCol, uniform);
-                        ProceduralBezelEngine.#drawBrassStud(g, w - ox, oy, sr, rivetCol, uniform);
-                        ProceduralBezelEngine.#drawBrassStud(g, ox, h - oy, sr, rivetCol, uniform);
-                        ProceduralBezelEngine.#drawBrassStud(g, w - ox, h - oy, sr, rivetCol, uniform);
-                        const spacing = Math.max(GdiUtils.scale(28), Math.round(sr * 12));
-                        const spanX = w - ox * 2;
-                        const spanY = h - oy * 2;
-                        if (spanX > spacing * 1.5) {
-                            const hCount = Math.floor(spanX / spacing);
-                            for (let k = 1; k < hCount; k++) {
-                                const rx = ox + Math.round((spanX * k) / hCount);
-                                ProceduralBezelEngine.#drawBrassStud(g, rx, oy, sr, rivetCol, uniform);
-                                ProceduralBezelEngine.#drawBrassStud(g, rx, h - oy, sr, rivetCol, uniform);
-                            }
-                        }
-                        if (spanY > spacing * 1.5) {
-                            const vCount = Math.floor(spanY / spacing);
-                            for (let k = 1; k < vCount; k++) {
-                                const ry = oy + Math.round((spanY * k) / vCount);
-                                ProceduralBezelEngine.#drawBrassStud(g, ox, ry, sr, rivetCol, uniform);
-                                ProceduralBezelEngine.#drawBrassStud(g, w - ox, ry, sr, rivetCol, uniform);
-                            }
-                        }
+                    if (uniform) {
+                        fg.FillSolidRect(0, 0, w, h, frameCol ? colMid : GdiUtils.RGB(84, 56, 37));
+                    } else {
+                        const topC = frameCol ? colHi : GdiUtils.RGB(108, 72, 48);
+                        const botC = frameCol ? colLo : GdiUtils.RGB(62, 40, 26);
+                        fg.FillGradRect(0, 0, w, h, 90, topC, botC);
+                        ProceduralBezelEngine.#stampTile(fg, this.#getTextureTile('brushedWarm'), w, h, sx, sy, sw, sh);
+                        fg.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(20, 12, 8, 200));
                     }
+                    rad = Math.min(GdiUtils.scale(5), Math.floor(sw / 4), Math.floor(sh / 4));
+                    mg.FillRoundRect(sx, sy, sw, sh, rad, rad, 0xFFFFFFFF);
                 }
 
-                g.SetSmoothingMode(0);
-                g.SetInterpolationMode(0);
-            } catch {
-                failed = true;
+                mg.SetSmoothingMode(0);
             } finally {
-                if (g && bmp) {
-                    try {
-                        bmp.ReleaseGraphics(g);
-                    } catch {
-                        failed = true;
-                    }
+                if (fg && frameBmp) {
+                    try { frameBmp.ReleaseGraphics(fg); } catch { failed = true; }
+                    fg = null;
                 }
-                g = null;
-
-                if (frameBmp) {
-                    try { frameBmp.Dispose(); } catch {}
-                    frameBmp = null;
-                }
-
-                if (maskBmp) {
-                    try { maskBmp.Dispose(); } catch {}
-                    maskBmp = null;
+                if (mg && maskBmp) {
+                    try { maskBmp.ReleaseGraphics(mg); } catch { failed = true; }
+                    mg = null;
                 }
             }
 
-            if (!failed && bmp) {
-                this.#layerBmp = bmp;
-                bmp = null;
+            if (failed) throw new Error('Failed to release bezel sub-graphics');
 
-                if (typeof this.#layerBmp.CreateRawBitmap === 'function') {
-                    try {
-                        this.#rawBmp = this.#layerBmp.CreateRawBitmap();
-                    } catch {
-                        this.#rawBmp = null;
+            frameBmp.ApplyMask(maskBmp);
+            g.SetInterpolationMode(3);
+            g.DrawImage(frameBmp, 0, 0, w, h, 0, 0, w, h, 0, frameAlpha);
+
+            g.SetSmoothingMode(2);
+            const radBase = (mode === 5 || mode === 6) ? 10
+                : ((mode === 8 || mode === 9 || mode === 16 || mode === 17) ? 8
+                : ((mode === 19) ? 5
+                : ((mode === 4 || mode === 10 || mode === 13) ? 4
+                : ((mode === 3 || mode === 14) ? 3 : 6))));
+            rad = Math.min(GdiUtils.scale(radBase), Math.floor(sw / 4), Math.floor(sh / 4));
+
+            if (mode === 1) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(20, 22, 26, 225));
+                if (!uniform) {
+                    g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, 1, GdiUtils.RGBA(255, 255, 255, 110));
+                }
+                if (inL >= GdiUtils.scale(10) && inT >= GdiUtils.scale(10)) {
+                    const sr = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.28)));
+                    const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
+                    ProceduralBezelEngine.#drawCornerScrew(g, ox, oy, sr, false, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, w - ox, oy, sr, false, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, ox, h - oy, sr, false, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, w - ox, h - oy, sr, false, uniform);
+                }
+            } else if (mode === 2) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(0, 0, 0, 220));
+                const pinOff = Math.max(2, Math.min(GdiUtils.scale(3), Math.floor(Math.min(inL, inT) * 0.3)));
+                g.DrawRoundRect(sx - pinOff, sy - pinOff, sw + pinOff * 2, sh + pinOff * 2, rad + pinOff, rad + pinOff, Math.max(1, GdiUtils.scale(1.2)), GdiUtils.setAlpha(accentCol, 220));
+            } else if (mode === 3) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(12, 8, 5, 210));
+                g.DrawLine(inL, 0, inL, h, 1, GdiUtils.RGBA(0, 0, 0, 170));
+                g.DrawLine(w - inR, 0, w - inR, h, 1, GdiUtils.RGBA(0, 0, 0, 170));
+            } else if (mode === 4) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(0, 0, 0, 230));
+                if (!uniform) {
+                    g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, 1, GdiUtils.RGBA(255, 255, 255, 32));
+                }
+                if (inL >= GdiUtils.scale(10) && inT >= GdiUtils.scale(10)) {
+                    const sr = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.30)));
+                    const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
+                    ProceduralBezelEngine.#drawCornerScrew(g, ox, oy, sr, true, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, w - ox, oy, sr, true, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, ox, h - oy, sr, true, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, w - ox, h - oy, sr, true, uniform);
+                }
+            } else if (mode === 5) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(18, 20, 24, 210));
+                if (!uniform) {
+                    g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, 1, GdiUtils.RGBA(255, 255, 255, 105));
+                }
+            } else if (mode === 6) {
+                if (!uniform) {
+                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(255, 255, 255, 80));
+                    g.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.RGBA(255, 255, 255, 55));
+                } else {
+                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(0, 0, 0, 140));
+                }
+            } else if (mode === 7) {
+                const cut = Math.min(GdiUtils.scale(14), Math.floor(sw / 5), Math.floor(sh / 5));
+                const pts = ProceduralBezelEngine.#buildChamferPoly(sx, sy, sw, sh, cut);
+                if (!uniform) {
+                    GdiUtils.drawPolygon(g, GdiUtils.setAlpha(accentCol, 70), Math.max(3, GdiUtils.scale(4)), pts);
+                }
+                GdiUtils.drawPolygon(g, GdiUtils.setAlpha(accentCol, 225), Math.max(1, GdiUtils.scale(1.5)), pts);
+            } else if (mode === 8) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 2, GdiUtils.RGBA(0, 0, 0, 210));
+                g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, Math.max(1, GdiUtils.scale(1.2)), GdiUtils.setAlpha(accentCol, 185));
+            } else if (mode === 9) {
+                if (!uniform) {
+                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(255, 255, 255, 28));
+                } else {
+                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(0, 0, 0, 140));
+                }
+            } else if (mode === 10) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(10, 11, 14, 235));
+                const stepOff = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.35)));
+                g.DrawRoundRect(sx - stepOff, sy - stepOff, sw + stepOff * 2, sh + stepOff * 2, rad + stepOff, rad + stepOff, 1, GdiUtils.RGBA(0, 0, 0, 130));
+                if (!uniform) {
+                    g.DrawRoundRect(sx - stepOff - 1, sy - stepOff - 1, sw + stepOff * 2 + 2, sh + stepOff * 2 + 2, rad + stepOff + 1, rad + stepOff + 1, 1, GdiUtils.RGBA(255, 255, 255, 22));
+                }
+            } else if (mode === 11) {
+                const pts = ProceduralBezelEngine.#buildDecoPoly(sx, sy, sw, sh, decoStep2, decoStep1);
+                GdiUtils.drawPolygon(g, GdiUtils.RGBA(10, 6, 4, 230), Math.max(2, GdiUtils.scale(2)), pts);
+                const inlayOff = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.32)));
+                const inlayPts = ProceduralBezelEngine.#buildDecoPoly(sx - inlayOff, sy - inlayOff, sw + inlayOff * 2, sh + inlayOff * 2, decoStep2, decoStep1);
+                GdiUtils.drawPolygon(g, GdiUtils.setAlpha(accentCol, 210), Math.max(1, GdiUtils.scale(1.2)), inlayPts);
+                g.DrawRect(1, 1, w - 3, h - 3, 1, GdiUtils.setAlpha(accentCol, 105));
+                if (inL >= GdiUtils.scale(10) && inT >= GdiUtils.scale(10)) {
+                    const sr = Math.max(2, Math.min(GdiUtils.scale(3.5), Math.floor(Math.min(inL, inT) * 0.26)));
+                    const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
+                    ProceduralBezelEngine.#drawBrassStud(g, ox, oy, sr, accentCol, uniform);
+                    ProceduralBezelEngine.#drawBrassStud(g, w - ox, oy, sr, accentCol, uniform);
+                    ProceduralBezelEngine.#drawBrassStud(g, ox, h - oy, sr, accentCol, uniform);
+                    ProceduralBezelEngine.#drawBrassStud(g, w - ox, h - oy, sr, accentCol, uniform);
+                }
+            } else if (mode === 12) {
+                const pts = ProceduralBezelEngine.#buildHandheldPoly(sx, sy, sw, sh, hhRad, hhBrRad);
+                GdiUtils.drawPolygon(g, GdiUtils.RGBA(18, 20, 24, 225), Math.max(2, GdiUtils.scale(2)), pts);
+                if (!uniform) {
+                    GdiUtils.drawPolygon(g, GdiUtils.RGBA(255, 255, 255, 45), 1, pts);
+                }
+            } else if (mode === 13) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(0, 0, 0, 235));
+                g.DrawRoundRect(sx - 1, sy - 1, sw + 2, sh + 2, rad + 1, rad + 1, Math.max(1, GdiUtils.scale(1.2)), GdiUtils.setAlpha(accentCol, 200));
+                if (inL >= GdiUtils.scale(8) && inT >= GdiUtils.scale(8)) {
+                    const sr = Math.max(2, Math.min(GdiUtils.scale(3.5), Math.floor(Math.min(inL, inT) * 0.28)));
+                    const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
+                    ProceduralBezelEngine.#drawCornerScrew(g, ox, oy, sr, true, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, w - ox, oy, sr, true, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, ox, h - oy, sr, true, uniform);
+                    ProceduralBezelEngine.#drawCornerScrew(g, w - ox, h - oy, sr, true, uniform);
+                }
+            } else if (mode === 14) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(20, 18, 15, 215));
+                if (!uniform) {
+                    g.DrawLine(sx + rad, sy + sh, sx + sw - rad, sy + sh, 1, GdiUtils.RGBA(255, 255, 255, 95));
+                    g.DrawLine(sx + sw, sy + rad, sx + sw, sy + sh - rad, 1, GdiUtils.RGBA(255, 255, 255, 50));
+                }
+            } else if (mode === 15) {
+                const bevelW = Math.max(2, Math.min(GdiUtils.scale(4), Math.floor(Math.min(inL, inT) * 0.35)));
+                g.SetSmoothingMode(0);
+                if (uniform) {
+                    const uniBevel = GdiUtils.RGBA(225, 222, 214, 238);
+                    GdiUtils.fillPolygon(g, uniBevel, 0, [sx - bevelW, sy - bevelW, sx + sw + bevelW, sy - bevelW, sx + sw, sy, sx, sy]);
+                    GdiUtils.fillPolygon(g, uniBevel, 0, [sx - bevelW, sy - bevelW, sx, sy, sx, sy + sh, sx - bevelW, sy + sh + bevelW]);
+                    GdiUtils.fillPolygon(g, uniBevel, 0, [sx, sy + sh, sx + sw, sy + sh, sx + sw + bevelW, sy + sh + bevelW, sx - bevelW, sy + sh + bevelW]);
+                    GdiUtils.fillPolygon(g, uniBevel, 0, [sx + sw, sy, sx + sw + bevelW, sy - bevelW, sx + sw + bevelW, sy + sh + bevelW, sx + sw, sy + sh]);
+                } else {
+                    GdiUtils.fillPolygon(g, GdiUtils.RGBA(205, 201, 190, 225), 0, [sx - bevelW, sy - bevelW, sx + sw + bevelW, sy - bevelW, sx + sw, sy, sx, sy]);
+                    GdiUtils.fillPolygon(g, GdiUtils.RGBA(222, 218, 208, 235), 0, [sx - bevelW, sy - bevelW, sx, sy, sx, sy + sh, sx - bevelW, sy + sh + bevelW]);
+                    GdiUtils.fillPolygon(g, GdiUtils.RGBA(246, 243, 236, 248), 0, [sx, sy + sh, sx + sw, sy + sh, sx + sw + bevelW, sy + sh + bevelW, sx - bevelW, sy + sh + bevelW]);
+                    GdiUtils.fillPolygon(g, GdiUtils.RGBA(234, 231, 222, 238), 0, [sx + sw, sy, sx + sw + bevelW, sy - bevelW, sx + sw + bevelW, sy + sh + bevelW, sx + sw, sy + sh]);
+                }
+                g.DrawRect(sx - bevelW, sy - bevelW, sw + bevelW * 2, sh + bevelW * 2, 1, GdiUtils.RGBA(0, 0, 0, 150));
+                g.DrawRect(sx, sy, sw, sh, 1, GdiUtils.RGBA(0, 0, 0, 200));
+                if (!uniform && sw > 8 && sh > 8) {
+                    g.FillSolidRect(sx + 1, sy + 1, sw - 2, 1, GdiUtils.RGBA(0, 0, 0, 75));
+                    g.FillSolidRect(sx + 1, sy + 2, 1, sh - 3, GdiUtils.RGBA(0, 0, 0, 75));
+                    g.FillSolidRect(sx + 2, sy + 2, sw - 4, 1, GdiUtils.RGBA(0, 0, 0, 32));
+                    g.FillSolidRect(sx + 2, sy + 3, 1, sh - 5, GdiUtils.RGBA(0, 0, 0, 32));
+                }
+            } else if (mode === 16) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(1.5, GdiUtils.scale(1.5)), GdiUtils.RGBA(0, 0, 0, 215));
+                g.DrawRoundRect(sx - collarW, sy - collarW, sw + collarW * 2, sh + collarW * 2, rad + collarW, rad + collarW, 1, GdiUtils.RGBA(0, 0, 0, 155));
+            } else if (mode === 17) {
+                const maxGlow = Math.max(1, Math.min(inL, inR, inT, inB));
+                const w1 = Math.min(maxGlow, Math.max(3, GdiUtils.scale(5)));
+                const w2 = Math.min(maxGlow, Math.max(2, GdiUtils.scale(3)));
+                const w3 = Math.min(maxGlow, Math.max(1, GdiUtils.scale(1.5)));
+                const drawOutwardGlow = (gw, alphaVal) => {
+                    const half = gw * 0.5;
+                    g.DrawRoundRect(sx - half, sy - half, sw + gw, sh + gw, rad + half, rad + half, gw, GdiUtils.setAlpha(accentCol, alphaVal));
+                };
+                drawOutwardGlow(w1, 24);
+                drawOutwardGlow(w2, 45);
+                drawOutwardGlow(w3, 80);
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(1.5, GdiUtils.scale(1.5)), GdiUtils.setAlpha(accentCol, 235));
+                if (!uniform) {
+                    g.DrawRoundRect(sx, sy, sw, sh, rad, rad, 1, GdiUtils.RGBA(255, 255, 255, 130));
+                }
+                g.SetSmoothingMode(0);
+                g.DrawRect(0, 0, w - 1, h - 1, 1, GdiUtils.setAlpha(accentCol, 120));
+                g.SetSmoothingMode(2);
+            } else if (mode === 18) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(0, 0, 0, 235));
+                const off = Math.max(2, GdiUtils.scale(2));
+                g.DrawRoundRect(sx - off, sy - off, sw + off * 2, sh + off * 2, rad + off, rad + off, Math.max(1.5, GdiUtils.scale(1.8)), GdiUtils.RGB(190, 196, 206));
+                if (!uniform) {
+                    g.DrawRoundRect(sx - off - 1, sy - off - 1, sw + off * 2 + 2, sh + off * 2 + 2, rad + off + 1, rad + off + 1, 1, GdiUtils.RGBA(255, 255, 255, 110));
+                }
+            } else if (mode === 19) {
+                g.DrawRoundRect(sx, sy, sw, sh, rad, rad, Math.max(2, GdiUtils.scale(2)), GdiUtils.RGBA(12, 8, 5, 230));
+                const trimOff = Math.max(2, Math.min(GdiUtils.scale(3), Math.floor(Math.min(inL, inT) * 0.25)));
+                g.DrawRoundRect(sx - trimOff, sy - trimOff, sw + trimOff * 2, sh + trimOff * 2, rad + trimOff, rad + trimOff, 1, GdiUtils.setAlpha(accentCol, 150));
+                if (inL >= GdiUtils.scale(8) && inT >= GdiUtils.scale(8)) {
+                    const sr = Math.max(1.5, Math.min(GdiUtils.scale(3), Math.floor(Math.min(inL, inT) * 0.24)));
+                    const ox = Math.floor(inL / 2), oy = Math.floor(inT / 2);
+                    const rivetCol = frameCol ? (uniform ? colMid : GdiUtils.blendWithWhite(colMid, 0.25)) : GdiUtils.RGB(196, 148, 96);
+                    ProceduralBezelEngine.#drawBrassStud(g, ox, oy, sr, rivetCol, uniform);
+                    ProceduralBezelEngine.#drawBrassStud(g, w - ox, oy, sr, rivetCol, uniform);
+                    ProceduralBezelEngine.#drawBrassStud(g, ox, h - oy, sr, rivetCol, uniform);
+                    ProceduralBezelEngine.#drawBrassStud(g, w - ox, h - oy, sr, rivetCol, uniform);
+                    const spacing = Math.max(GdiUtils.scale(28), Math.round(sr * 12));
+                    const spanX = w - ox * 2;
+                    const spanY = h - oy * 2;
+                    if (spanX > spacing * 1.5) {
+                        const hCount = Math.floor(spanX / spacing);
+                        for (let k = 1; k < hCount; k++) {
+                            const rx = ox + Math.round((spanX * k) / hCount);
+                            ProceduralBezelEngine.#drawBrassStud(g, rx, oy, sr, rivetCol, uniform);
+                            ProceduralBezelEngine.#drawBrassStud(g, rx, h - oy, sr, rivetCol, uniform);
+                        }
+                    }
+                    if (spanY > spacing * 1.5) {
+                        const vCount = Math.floor(spanY / spacing);
+                        for (let k = 1; k < vCount; k++) {
+                            const ry = oy + Math.round((spanY * k) / vCount);
+                            ProceduralBezelEngine.#drawBrassStud(g, ox, ry, sr, rivetCol, uniform);
+                            ProceduralBezelEngine.#drawBrassStud(g, w - ox, ry, sr, rivetCol, uniform);
+                        }
                     }
                 }
-
-                this.#key = key;
-            } else {
-                this.invalidate();
             }
+
+            g.SetSmoothingMode(0);
+            g.SetInterpolationMode(0);
         } catch {
-            this.invalidate();
+            failed = true;
         } finally {
-            if (bmp && typeof bmp.Dispose === 'function') {
-                try { bmp.Dispose(); } catch {}
+            if (g && bmp) {
+                try {
+                    bmp.ReleaseGraphics(g);
+                } catch {
+                    failed = true;
+                }
             }
+            g = null;
+
+            if (frameBmp) {
+                try { frameBmp.Dispose(); } catch {}
+                frameBmp = null;
+            }
+
+            if (maskBmp) {
+                try { maskBmp.Dispose(); } catch {}
+                maskBmp = null;
+            }
+        }
+
+        if (!failed && bmp) {
+            this.#layerBmp = bmp;
+            bmp = null;
+
+            if (typeof this.#layerBmp.CreateRawBitmap === 'function') {
+                try {
+                    this.#rawBmp = this.#layerBmp.CreateRawBitmap();
+                } catch {
+                    this.#rawBmp = null;
+                }
+            }
+
+            this.#key = key;
+            this.#failedKey = '';
+        } else {
+            this.#failedKey = key;
+            this.invalidate(false);
+        }
+
+        if (bmp && typeof bmp.Dispose === 'function') {
+            try { bmp.Dispose(); } catch {}
         }
     }
 
@@ -2364,7 +2401,7 @@ class ProceduralBezelEngine {
     }
 
     dispose() {
-        this.invalidate();
+        this.invalidate(true);
         for (const tile of this.#texTiles.values()) {
             if (tile && typeof tile.Dispose === 'function') { try { tile.Dispose(); } catch {} }
         }
@@ -2373,22 +2410,28 @@ class ProceduralBezelEngine {
 }
 
 class VisualBackdrop {
-    #bgBlurredBmp  = null;
-    #bgCacheBmp    = null;
-    #bgCacheRawBmp = null;
-    #overlayBmp    = null;
-    #overlayRawBmp = null;
-    #frameBmp      = null;
-    #frameRawBmp   = null;
-    #glowBmp       = null;
-    #glowSize      = 0;
-    #glowOp        = 0;
-    #lastBlurSrc   = null;
-    #lastBlurRad   = -1;
-    #overlayDirty  = true;
-    #frameDirty    = true;
-    #cachedW       = 0;
-    #cachedH       = 0;
+    #bgBlurredBmp     = null;
+    #bgCacheBmp       = null;
+    #bgCacheRawBmp    = null;
+    #overlayBmp       = null;
+    #overlayRawBmp    = null;
+    #frameBmp         = null;
+    #frameRawBmp      = null;
+    #glowBmp          = null;
+    #glowSize         = 0;
+    #glowOp           = 0;
+    #lastBlurSrc      = null;
+    #lastBlurRad      = -1;
+    #lastBlurW        = 0;
+    #lastBlurH        = 0;
+    #blurVersion      = 0;
+    #bgFailedKey      = '';
+    #overlayFailedKey = '';
+    #frameFailedKey   = '';
+    #overlayDirty     = true;
+    #frameDirty       = true;
+    #cachedW          = 0;
+    #cachedH          = 0;
 
     static #disposeBmp(bmp) {
         if (bmp) {
@@ -2453,12 +2496,20 @@ class VisualBackdrop {
     }
 
     invalidateOverlay() {
-        this.#overlayDirty  = true;
-        this.#frameDirty    = true;
-        this.#overlayRawBmp = VisualBackdrop.#disposeBmp(this.#overlayRawBmp);
-        this.#overlayBmp    = VisualBackdrop.#disposeBmp(this.#overlayBmp);
-        this.#frameRawBmp   = VisualBackdrop.#disposeBmp(this.#frameRawBmp);
-        this.#frameBmp      = VisualBackdrop.#disposeBmp(this.#frameBmp);
+        this.#overlayDirty     = true;
+        this.#frameDirty       = true;
+        this.#overlayFailedKey = '';
+        this.#frameFailedKey   = '';
+        this.#overlayRawBmp    = VisualBackdrop.#disposeBmp(this.#overlayRawBmp);
+        this.#overlayBmp       = VisualBackdrop.#disposeBmp(this.#overlayBmp);
+        this.#frameRawBmp      = VisualBackdrop.#disposeBmp(this.#frameRawBmp);
+        this.#frameBmp         = VisualBackdrop.#disposeBmp(this.#frameBmp);
+    }
+
+    resetFailures() {
+        this.#bgFailedKey      = '';
+        this.#overlayFailedKey = '';
+        this.#frameFailedKey   = '';
     }
 
     needsOverlayRebuild(w, h) {
@@ -2467,49 +2518,64 @@ class VisualBackdrop {
 
     rebuildBlur(activeImg, w, h, blurRadius) {
         if (!activeImg || w <= 0 || h <= 0) {
+            if (this.#bgBlurredBmp || this.#lastBlurSrc !== null) this.#blurVersion++;
             this.#bgBlurredBmp = VisualBackdrop.#disposeBmp(this.#bgBlurredBmp);
             this.#lastBlurSrc = null;
             this.#lastBlurRad = -1;
+            this.#lastBlurW   = 0;
+            this.#lastBlurH   = 0;
+            this.#bgFailedKey = '';
             return;
         }
 
         const blurR = GdiUtils.clamp(blurRadius, 0, 254);
 
         if (blurR <= 0) {
-            if (this.#bgBlurredBmp && this.#lastBlurSrc === activeImg && this.#lastBlurRad === -1) return;
+            const tw = Math.max(1, Math.min(activeImg.Width, w));
+            const th = Math.max(1, Math.min(activeImg.Height, h));
+            if (this.#bgBlurredBmp && this.#lastBlurSrc === activeImg && this.#lastBlurRad === -1 &&
+                this.#lastBlurW === tw && this.#lastBlurH === th) return;
 
-            let clone = null;
+            let scaled = null;
             try {
-                clone = activeImg.Clone(0, 0, activeImg.Width, activeImg.Height);
-                if (!clone) return;
+                scaled = activeImg.Resize(tw, th, 2);
+                if (!scaled) return;
 
                 this.#bgBlurredBmp = VisualBackdrop.#disposeBmp(this.#bgBlurredBmp);
-                this.#bgBlurredBmp = clone;
-                clone = null;
+                this.#bgBlurredBmp = scaled;
+                scaled = null;
 
                 this.#lastBlurSrc = activeImg;
                 this.#lastBlurRad = -1;
+                this.#lastBlurW   = tw;
+                this.#lastBlurH   = th;
+                this.#blurVersion++;
+                this.#bgFailedKey = '';
             } catch {
-                // Keep previous cached bitmap if cloning fails
+                // Keep previous cached bitmap if resize fails
             } finally {
-                if (clone) {
-                    try { clone.Dispose(); } catch {}
+                if (scaled) {
+                    try { scaled.Dispose(); } catch {}
                 }
             }
             return;
         }
 
-        if (this.#bgBlurredBmp && this.#lastBlurSrc === activeImg && this.#lastBlurRad === blurR) return;
+        const scale = blurR > 180 ? 6 : (blurR > 60 ? 4 : (blurR > 20 ? 2 : 1));
+        const tw = Math.max(32, Math.floor(w / scale));
+        const th = Math.max(32, Math.floor(h / scale));
+
+        const sizeStable = this.#lastBlurW > 0 && this.#lastBlurH > 0 &&
+            Math.abs(tw - this.#lastBlurW) <= tw * 0.25 &&
+            Math.abs(th - this.#lastBlurH) <= th * 0.25;
+
+        if (this.#bgBlurredBmp && this.#lastBlurSrc === activeImg && this.#lastBlurRad === blurR && sizeStable) return;
 
         let thumb = null;
         let g = null;
         let failed = false;
 
         try {
-            const scale = blurR > 60 ? 4 : (blurR > 20 ? 2 : 1);
-            const tw = Math.max(32, Math.floor(w / scale));
-            const th = Math.max(32, Math.floor(h / scale));
-
             thumb = gdi.CreateImage(tw, th);
             if (!thumb) throw new Error('Unable to create blur bitmap');
 
@@ -2537,7 +2603,7 @@ class VisualBackdrop {
                     0,
                     Math.min(Math.floor(thumb.Width / 2) - 1, Math.floor(thumb.Height / 2) - 1)
                 );
-                const rawRadius = Math.min(Math.round(blurR / (blurR > 60 ? 4 : (blurR > 20 ? 2 : 1))), 120, maxSafeRadius);
+                const rawRadius = Math.min(Math.round(blurR / scale), 120, maxSafeRadius);
                 const effectiveRadius = rawRadius >= 2 ? rawRadius : (maxSafeRadius >= 2 ? 2 : 0);
 
                 if (effectiveRadius >= 2) thumb.StackBlur(effectiveRadius);
@@ -2548,6 +2614,10 @@ class VisualBackdrop {
 
                 this.#lastBlurSrc = activeImg;
                 this.#lastBlurRad = blurR;
+                this.#lastBlurW   = tw;
+                this.#lastBlurH   = th;
+                this.#blurVersion++;
+                this.#bgFailedKey = '';
             } catch {
                 failed = true;
             }
@@ -2559,10 +2629,18 @@ class VisualBackdrop {
     }
 
     rebuildCache(w, h, useUIColor, customBgColor, bgEnabled, darkenPct, uiColour, crtPal = null) {
-        this.#bgCacheRawBmp = VisualBackdrop.#disposeBmp(this.#bgCacheRawBmp);
-        this.#bgCacheBmp = VisualBackdrop.#disposeBmp(this.#bgCacheBmp);
+        if (w <= 0 || h <= 0) {
+            this.#bgCacheRawBmp = VisualBackdrop.#disposeBmp(this.#bgCacheRawBmp);
+            this.#bgCacheBmp    = VisualBackdrop.#disposeBmp(this.#bgCacheBmp);
+            this.#bgFailedKey   = '';
+            return;
+        }
 
-        if (w <= 0 || h <= 0) return;
+        const failKey = `${w}|${h}|${useUIColor ? 1 : 0}|${customBgColor >>> 0}|${bgEnabled ? 1 : 0}|${darkenPct}|${uiColour >>> 0}|${crtPal ? crtPal.bg : 0}|${this.#blurVersion}`;
+        if (this.#bgFailedKey === failKey) return;
+
+        this.#bgCacheRawBmp = VisualBackdrop.#disposeBmp(this.#bgCacheRawBmp);
+        this.#bgCacheBmp    = VisualBackdrop.#disposeBmp(this.#bgCacheBmp);
 
         let bmp = null;
         let g = null;
@@ -2580,8 +2658,12 @@ class VisualBackdrop {
 
                 if (bgEnabled && this.#bgBlurredBmp) {
                     g.SetInterpolationMode(2);
-                    g.DrawImage(this.#bgBlurredBmp, 0, 0, w, h, 0, 0,
-                        this.#bgBlurredBmp.Width, this.#bgBlurredBmp.Height);
+                    try {
+                        g.DrawImage(this.#bgBlurredBmp, 0, 0, w, h, 0, 0,
+                            this.#bgBlurredBmp.Width, this.#bgBlurredBmp.Height);
+                    } finally {
+                        try { g.SetInterpolationMode(0); } catch {}
+                    }
                     g.FillSolidRect(0, 0, w, h, GdiUtils.setAlpha(crtPal.bg, 210));
                 }
             } else if (useUIColor) {
@@ -2591,8 +2673,12 @@ class VisualBackdrop {
 
                 if (bgEnabled && this.#bgBlurredBmp) {
                     g.SetInterpolationMode(2);
-                    g.DrawImage(this.#bgBlurredBmp, 0, 0, w, h, 0, 0,
-                        this.#bgBlurredBmp.Width, this.#bgBlurredBmp.Height);
+                    try {
+                        g.DrawImage(this.#bgBlurredBmp, 0, 0, w, h, 0, 0,
+                            this.#bgBlurredBmp.Width, this.#bgBlurredBmp.Height);
+                    } finally {
+                        try { g.SetInterpolationMode(0); } catch {}
+                    }
                 }
 
                 if (darkenPct > 0 && bgEnabled && this.#bgBlurredBmp) {
@@ -2624,6 +2710,9 @@ class VisualBackdrop {
                     this.#bgCacheRawBmp = null;
                 }
             }
+            this.#bgFailedKey = '';
+        } else {
+            this.#bgFailedKey = failKey;
         }
 
         if (bmp) {
@@ -2654,6 +2743,7 @@ class VisualBackdrop {
         this.#cachedH = h;
 
         if (w <= 0 || h <= 0) {
+            this.#overlayFailedKey = '';
             this.#overlayDirty = false;
             return;
         }
@@ -2663,6 +2753,13 @@ class VisualBackdrop {
         const hasReflection = config.showReflection && config.opReflection > 0 && !config.overlayAllOff;
 
         if (!hasPhosphor && !hasScanlines && !hasReflection) {
+            this.#overlayFailedKey = '';
+            this.#overlayDirty = false;
+            return;
+        }
+
+        const failKey = `${w}|${h}|${hasPhosphor ? 1 : 0}|${config.opPhosphor}|${hasScanlines ? 1 : 0}|${config.opScanlines}|${hasReflection ? 1 : 0}|${config.opReflection}|${config.phosphorColor >>> 0}|${dpiScale}`;
+        if (this.#overlayFailedKey === failKey) {
             this.#overlayDirty = false;
             return;
         }
@@ -2733,9 +2830,9 @@ class VisualBackdrop {
                         if (!stripFailed && reflStrip) {
                             g.SetInterpolationMode(3);
                             g.DrawImage(reflStrip, 0, 0, w, reflH, 2, 0, 4, reflH);
-                            g.SetInterpolationMode(0);
                         }
                     } finally {
+                        try { g.SetInterpolationMode(0); } catch {}
                         if (reflStrip) {
                             try { reflStrip.Dispose(); } catch {}
                         }
@@ -2768,8 +2865,12 @@ class VisualBackdrop {
                     this.#overlayRawBmp = null;
                 }
             }
-            this.#overlayDirty = false;
+            this.#overlayFailedKey = '';
+        } else {
+            this.#overlayFailedKey = failKey;
         }
+
+        this.#overlayDirty = false;
 
         if (bmp) {
             try { bmp.Dispose(); } catch {}
@@ -2783,15 +2884,25 @@ class VisualBackdrop {
         this.#cachedH = h;
 
         let hasBezel = false;
+        let bezelW = 0, bezelH = 0;
         if (config.bezelEnabled && bezelImg) {
             try {
-                hasBezel = bezelImg.Width > 0 && bezelImg.Height > 0;
+                bezelW = bezelImg.Width;
+                bezelH = bezelImg.Height;
+                hasBezel = bezelW > 0 && bezelH > 0;
             } catch {
                 hasBezel = false;
             }
         }
 
         if (w <= 0 || h <= 0 || !hasBezel) {
+            this.#frameFailedKey = '';
+            this.#frameDirty = false;
+            return;
+        }
+
+        const failKey = `${w}|${h}|${config.bezelEnabled ? 1 : 0}|${config.bezelFile || ''}|${config.useNineSlice ? 1 : 0}|${config.bezelSliceSize}|${bezelW}x${bezelH}|${dpiScale}`;
+        if (this.#frameFailedKey === failKey) {
             this.#frameDirty = false;
             return;
         }
@@ -2814,7 +2925,7 @@ class VisualBackdrop {
                     );
                 } else {
                     g.SetInterpolationMode(7);
-                    g.DrawImage(bezelImg, 0, 0, w, h, 0, 0, bezelImg.Width, bezelImg.Height);
+                    g.DrawImage(bezelImg, 0, 0, w, h, 0, 0, bezelW, bezelH);
                 }
             } catch {
                 failed = true;
@@ -2823,6 +2934,7 @@ class VisualBackdrop {
             failed = true;
         } finally {
             if (g && bmp) {
+                try { g.SetInterpolationMode(0); } catch {}
                 try {
                     bmp.ReleaseGraphics(g);
                 } catch {
@@ -2843,8 +2955,12 @@ class VisualBackdrop {
                     this.#frameRawBmp = null;
                 }
             }
-            this.#frameDirty = false;
+            this.#frameFailedKey = '';
+        } else {
+            this.#frameFailedKey = failKey;
         }
+
+        this.#frameDirty = false;
 
         if (bmp) {
             try { bmp.Dispose(); } catch {}
@@ -2881,49 +2997,52 @@ class VisualBackdrop {
             return;
         }
 
-        const maxR = Math.max(w, h) * 0.7;
-        const sz = Math.ceil(maxR * 2);
-
-        if (this.#glowBmp && this.#glowSize === sz && this.#glowOp === opGlow) {
+        const sz = Math.ceil(Math.max(w, h) * 1.4);
+        if (this.#glowBmp && this.#glowOp === opGlow) {
+            this.#glowSize = sz;
             return;
         }
 
         this.#glowBmp = VisualBackdrop.#disposeBmp(this.#glowBmp);
 
+        const texSize = 128;
         let bmp = null;
         let g = null;
         let success = false;
 
         try {
-            bmp = gdi.CreateImage(sz, sz);
+            bmp = gdi.CreateImage(texSize, texSize);
             if (!bmp) throw new Error('Unable to create glow bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to acquire glow graphics');
 
-            const center = sz / 2;
-
-            for (let i = 1; i <= 6; i++) {
-                const a = Math.floor(opGlow * (1 - i / 6) * 0.2);
-                const r = maxR * (i / 6);
-
-                g.FillEllipse(
-                    center - r,
-                    center - r,
-                    r * 2,
-                    r * 2,
-                    GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a)
-                );
+            const center = texSize / 2;
+            const maxR = texSize * 0.48;
+            g.SetSmoothingMode(2);
+            try {
+                for (let i = 1; i <= 6; i++) {
+                    const a = Math.floor(opGlow * (1 - i / 6) * 0.2);
+                    const r = maxR * (i / 6);
+                    g.FillEllipse(
+                        center - r,
+                        center - r,
+                        r * 2,
+                        r * 2,
+                        GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a)
+                    );
+                }
+            } finally {
+                try { g.SetSmoothingMode(0); } catch {}
             }
-
             success = true;
-        } catch (e) {
+        } catch {
             success = false;
         } finally {
             if (g && bmp) {
                 try {
                     bmp.ReleaseGraphics(g);
-                } catch (e) {
+                } catch {
                     success = false;
                 }
                 g = null;
@@ -2932,12 +3051,13 @@ class VisualBackdrop {
             if (!success && bmp) {
                 try {
                     bmp.Dispose();
-                } catch (e) {}
+                } catch {}
                 bmp = null;
             }
         }
 
         if (success && bmp) {
+            try { bmp.StackBlur(16); } catch {}
             this.#glowBmp = bmp;
             this.#glowSize = sz;
             this.#glowOp = opGlow;
@@ -2954,20 +3074,28 @@ class VisualBackdrop {
     get glowSize()   { return this.#glowSize; }
 
     dispose() {
-        this.#bgBlurredBmp  = VisualBackdrop.#disposeBmp(this.#bgBlurredBmp);
-        this.#bgCacheRawBmp = VisualBackdrop.#disposeBmp(this.#bgCacheRawBmp);
-        this.#bgCacheBmp    = VisualBackdrop.#disposeBmp(this.#bgCacheBmp);
-        this.#overlayRawBmp = VisualBackdrop.#disposeBmp(this.#overlayRawBmp);
-        this.#overlayBmp    = VisualBackdrop.#disposeBmp(this.#overlayBmp);
-        this.#frameRawBmp   = VisualBackdrop.#disposeBmp(this.#frameRawBmp);
-        this.#frameBmp      = VisualBackdrop.#disposeBmp(this.#frameBmp);
-        this.#glowBmp       = VisualBackdrop.#disposeBmp(this.#glowBmp);
-        this.#lastBlurSrc   = null;
-        this.#lastBlurRad   = -1;
-        this.#overlayDirty  = true;
-        this.#frameDirty    = true;
-        this.#cachedW       = 0;
-        this.#cachedH       = 0;
+        this.#bgBlurredBmp     = VisualBackdrop.#disposeBmp(this.#bgBlurredBmp);
+        this.#bgCacheRawBmp    = VisualBackdrop.#disposeBmp(this.#bgCacheRawBmp);
+        this.#bgCacheBmp       = VisualBackdrop.#disposeBmp(this.#bgCacheBmp);
+        this.#overlayRawBmp    = VisualBackdrop.#disposeBmp(this.#overlayRawBmp);
+        this.#overlayBmp       = VisualBackdrop.#disposeBmp(this.#overlayBmp);
+        this.#frameRawBmp      = VisualBackdrop.#disposeBmp(this.#frameRawBmp);
+        this.#frameBmp         = VisualBackdrop.#disposeBmp(this.#frameBmp);
+        this.#glowBmp          = VisualBackdrop.#disposeBmp(this.#glowBmp);
+        this.#lastBlurSrc      = null;
+        this.#lastBlurRad      = -1;
+        this.#lastBlurW        = 0;
+        this.#lastBlurH        = 0;
+        this.#blurVersion      = 0;
+        this.#bgFailedKey      = '';
+        this.#overlayFailedKey = '';
+        this.#frameFailedKey   = '';
+        this.#glowSize         = 0;
+        this.#glowOp           = 0;
+        this.#overlayDirty     = true;
+        this.#frameDirty       = true;
+        this.#cachedW          = 0;
+        this.#cachedH          = 0;
     }
 }
 
@@ -3217,18 +3345,25 @@ class PanelArtController {
     #procBezel = new ProceduralBezelEngine();
     #imgLoader = new AsyncImageLoader();
 
-    #coverImg       = null;
-    #scaledCoverBmp = null;
-    #scaledCoverSrc = null;
-    #scaledCoverW   = 0;
-    #scaledCoverH   = 0;
-    #modeImg        = null;
-    #bezelBmp       = null;
-    #hudFont        = null;
+    #coverImg          = null;
+    #scaledCoverBmp    = null;
+    #scaledCoverRawBmp = null;
+    #scaledCoverSrc    = null;
+    #scaledCoverW      = 0;
+    #scaledCoverH      = 0;
+    #modeImg           = null;
+    #scaledModeBmp     = null;
+    #scaledModeRawBmp  = null;
+    #scaledModeSrc     = null;
+    #scaledModeW       = 0;
+    #scaledModeH       = 0;
+    #bezelBmp          = null;
+    #hudFont           = null;
 
     #currentCoverPath   = '';
     #currentModeImgPath = '';
     #currentTrackPath   = '';
+    #currentRawPath     = '';
     #currentArtKey      = '';
     #profileBase        = '';
     #customFolders      = [];
@@ -3244,11 +3379,12 @@ class PanelArtController {
     #glitchFrame    = 0;
     #glitchBlackout = false;
 
-    #textBlockBmp = null;
-    #textBlockX   = 0;
-    #textBlockY   = 0;
-    #textBlockW   = 0;
-    #textBlockH   = 0;
+    #textBlockBmp    = null;
+    #textBlockRawBmp = null;
+    #textBlockX      = 0;
+    #textBlockY      = 0;
+    #textBlockW      = 0;
+    #textBlockH      = 0;
 
     #compoundTf = fb.TitleFormat('$directory_path(%path%)\x01%artist%\x01%album%\x01$directory(%path%)\x01%title%\x01%date%\x01%length%\x01%album artist%\x01%discnumber%\x01%tracknumber%');
 
@@ -3268,6 +3404,10 @@ class PanelArtController {
 
         this.#loadProperties();
         this.#loadCustomFolders();
+    }
+
+    get isLive() {
+        return this.#lifecycle === PanelArtController.LIFECYCLE.LIVE;
     }
 
     scale(size) {
@@ -3302,10 +3442,12 @@ class PanelArtController {
     }
 
     requestRepaint() {
-        if (this.#repaintTimer || this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE || !window.IsVisible) return;
+        if (this.#repaintTimer || this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE ||
+            !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
         this.#repaintTimer = window.SetTimeout(() => {
             this.#repaintTimer = null;
-            if (this.#lifecycle === PanelArtController.LIFECYCLE.LIVE && window.IsVisible) {
+            if (this.#lifecycle === PanelArtController.LIFECYCLE.LIVE &&
+                window.IsVisible && window.Width > 0 && window.Height > 0) {
                 window.Repaint();
             }
         }, 0);
@@ -3381,7 +3523,7 @@ class PanelArtController {
         this.#bezelNotifyTimeout = window.SetTimeout(() => {
             this.#bezelNotifyText = '';
             this.#bezelNotifyTimeout = null;
-            if (window.IsVisible) window.Repaint();
+            if (this.#lifecycle === PanelArtController.LIFECYCLE.LIVE && window.IsVisible) window.Repaint();
         }, 1500);
         if (window.IsVisible) window.Repaint();
     }
@@ -3398,6 +3540,10 @@ class PanelArtController {
     }
 
     #disposeTextBlock() {
+        if (this.#textBlockRawBmp) {
+            try { this.#textBlockRawBmp.Dispose(); } catch {}
+            this.#textBlockRawBmp = null;
+        }
         if (this.#textBlockBmp) {
             try { this.#textBlockBmp.Dispose(); } catch {}
             this.#textBlockBmp = null;
@@ -3405,6 +3551,10 @@ class PanelArtController {
     }
 
     #disposeScaledCover() {
+        if (this.#scaledCoverRawBmp) {
+            try { this.#scaledCoverRawBmp.Dispose(); } catch {}
+            this.#scaledCoverRawBmp = null;
+        }
         if (this.#scaledCoverBmp) {
             try { this.#scaledCoverBmp.Dispose(); } catch {}
             this.#scaledCoverBmp = null;
@@ -3425,13 +3575,65 @@ class PanelArtController {
         }
         this.#disposeScaledCover();
         try {
-            this.#scaledCoverBmp = this.#coverImg.Resize(ar.w, ar.h);
+            const resized = this.#coverImg.Resize(ar.w, ar.h, 2);
+            if (!resized || resized.Width <= 0 || resized.Height <= 0) {
+                if (resized && typeof resized.Dispose === 'function') { try { resized.Dispose(); } catch {} }
+                return null;
+            }
+            this.#scaledCoverBmp = resized;
             this.#scaledCoverSrc = this.#coverImg;
             this.#scaledCoverW   = ar.w;
             this.#scaledCoverH   = ar.h;
+            if (typeof this.#scaledCoverBmp.CreateRawBitmap === 'function') {
+                try { this.#scaledCoverRawBmp = this.#scaledCoverBmp.CreateRawBitmap(); } catch { this.#scaledCoverRawBmp = null; }
+            }
             return this.#scaledCoverBmp;
         } catch {
             this.#disposeScaledCover();
+            return null;
+        }
+    }
+
+    #disposeScaledMode() {
+        if (this.#scaledModeRawBmp) {
+            try { this.#scaledModeRawBmp.Dispose(); } catch {}
+            this.#scaledModeRawBmp = null;
+        }
+        if (this.#scaledModeBmp) {
+            try { this.#scaledModeBmp.Dispose(); } catch {}
+            this.#scaledModeBmp = null;
+        }
+        this.#scaledModeSrc = null;
+        this.#scaledModeW   = 0;
+        this.#scaledModeH   = 0;
+    }
+
+    #ensureScaledMode(dw, dh) {
+        if (!this.#modeImg || dw <= 0 || dh <= 0) {
+            this.#disposeScaledMode();
+            return null;
+        }
+        if (this.#scaledModeBmp && this.#scaledModeSrc === this.#modeImg &&
+            this.#scaledModeW === dw && this.#scaledModeH === dh) {
+            return this.#scaledModeBmp;
+        }
+        this.#disposeScaledMode();
+        try {
+            const resized = this.#modeImg.Resize(dw, dh, 2);
+            if (!resized || resized.Width <= 0 || resized.Height <= 0) {
+                if (resized && typeof resized.Dispose === 'function') { try { resized.Dispose(); } catch {} }
+                return null;
+            }
+            this.#scaledModeBmp = resized;
+            this.#scaledModeSrc = this.#modeImg;
+            this.#scaledModeW   = dw;
+            this.#scaledModeH   = dh;
+            if (typeof this.#scaledModeBmp.CreateRawBitmap === 'function') {
+                try { this.#scaledModeRawBmp = this.#scaledModeBmp.CreateRawBitmap(); } catch { this.#scaledModeRawBmp = null; }
+            }
+            return this.#scaledModeBmp;
+        } catch {
+            this.#disposeScaledMode();
             return null;
         }
     }
@@ -3447,8 +3649,9 @@ class PanelArtController {
             return this.#cachedBezelImages;
         }
         this.#cachedBezelFolder = cleanFolder;
+        const sep = cleanFolder.endsWith('\\') ? '' : '\\';
         try {
-            const all = utils.Glob(`${cleanFolder}\\*.*`);
+            const all = utils.Glob(`${cleanFolder}${sep}*.*`);
             if (!Array.isArray(all)) {
                 this.#cachedBezelImages = [];
                 return this.#cachedBezelImages;
@@ -3504,6 +3707,7 @@ class PanelArtController {
         const bezelToken = ++this.#bezelLoadToken;
         if (!this.config.bezelEnabled || !this.config.bezelFile) {
             if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
+            this.#backdrop.resetFailures();
             return;
         }
 
@@ -3512,6 +3716,7 @@ class PanelArtController {
             if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
             this.config.bezelEnabled = false;
             this.config.bezelFile = '';
+            this.#backdrop.resetFailures();
             this.requestSave();
             return;
         }
@@ -3530,6 +3735,7 @@ class PanelArtController {
                 this.config.bezelFile = '';
                 this.requestSave();
             }
+            this.#backdrop.resetFailures();
             this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
             this.#rebuildOverlay();
             window.Repaint();
@@ -3643,7 +3849,36 @@ class PanelArtController {
         this.#trackInfo.extra = extraParts.join(' | ');
     }
 
+    #requestEmbeddedArt(asyncHandle, token) {
+        this.#asyncArtToken = token;
+        this.#asyncArtRawPath = asyncHandle.RawPath || '';
+        if (typeof utils.GetAlbumArtAsyncV2 === 'function') {
+            utils.GetAlbumArtAsyncV2(window.ID, asyncHandle, 0, false, false, false)
+                .then((res) => {
+                    this.onAlbumArtDone(asyncHandle, 0, res?.image || null, res?.path || '');
+                })
+                .catch(() => {
+                    this.onAlbumArtDone(asyncHandle, 0, null, '');
+                });
+        } else {
+            utils.GetAlbumArtAsync(window.ID, asyncHandle, 0, false, false, false);
+        }
+    }
+
+    isSameSelectedTrack(handle) {
+        if (!handle) return false;
+        try {
+            if (handle.RawPath && this.#currentRawPath) {
+                return handle.RawPath === this.#currentRawPath;
+            }
+            return Boolean(handle.Path && handle.Path === this.#currentTrackPath);
+        } catch {
+            return false;
+        }
+    }
+
     loadArtworkForTrack(metadb, isTrackChange = false) {
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
         const handle = this.#getSafeHandle(metadb);
         if (!handle?.Path) {
             this.clearTrackDisplay();
@@ -3652,6 +3887,7 @@ class PanelArtController {
 
         const trackPath = handle.Path;
         this.#currentTrackPath = trackPath;
+        try { this.#currentRawPath = handle.RawPath || ''; } catch { this.#currentRawPath = ''; }
 
         let parts = [];
         try {
@@ -3693,6 +3929,7 @@ class PanelArtController {
         const thisToken = ++this.#artGenerationToken;
         this.#asyncArtToken = 0;
         this.#asyncArtRawPath = '';
+        if (this.#pendingSearchTimer) { window.ClearTimeout(this.#pendingSearchTimer); this.#pendingSearchTimer = null; }
 
         const cached = this.#scanner.getArtFromMemoryCache(artKey);
         if (cached) {
@@ -3703,11 +3940,8 @@ class PanelArtController {
             if (cached.embedded) {
                 window.Repaint();
                 try {
-                    const asyncHandle = this.#getSafeHandle(handle);
-                    if (asyncHandle) {
-                        this.#asyncArtToken = thisToken;
-                        this.#asyncArtRawPath = asyncHandle.RawPath || '';
-                        utils.GetAlbumArtAsync(window.ID, asyncHandle, 0, false, false, false);
+                    if (handle?.Path) {
+                        this.#requestEmbeddedArt(handle, thisToken);
                         return;
                     }
                 } catch {}
@@ -3720,8 +3954,8 @@ class PanelArtController {
 
         window.Repaint();
 
-        if (this.#pendingSearchTimer) { window.ClearTimeout(this.#pendingSearchTimer); this.#pendingSearchTimer = null; }
         this.#pendingSearchTimer = window.SetTimeout(() => {
+            this.#pendingSearchTimer = null;
             if (thisToken !== this.#artGenerationToken || this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
 
             const fastCover = this.#scanner.getFastCover(trackDir);
@@ -3773,11 +4007,8 @@ class PanelArtController {
             }
 
             try {
-                const asyncHandle = this.#getSafeHandle(handle);
-                if (asyncHandle) {
-                    this.#asyncArtToken = thisToken;
-                    this.#asyncArtRawPath = asyncHandle.RawPath || '';
-                    utils.GetAlbumArtAsync(window.ID, asyncHandle, 0, false, false, false);
+                if (handle?.Path) {
+                    this.#requestEmbeddedArt(handle, thisToken);
                 } else {
                     this.applyNewArtwork(null, thisToken);
                 }
@@ -3820,12 +4051,15 @@ class PanelArtController {
                 return;
             }
 
+            const validImg = (img && img.Width > 0 && img.Height > 0) ? img : null;
+            if (img && !validImg) { try { img.Dispose(); } catch {} }
+
             this.#disposeScaledCover();
             if (this.#coverImg) { try { this.#coverImg.Dispose(); } catch {} this.#coverImg = null; }
             this.#currentCoverPath = '';
 
-            if (img) {
-                this.#coverImg = img;
+            if (validImg) {
+                this.#coverImg = validImg;
                 this.#currentCoverPath = coverPath;
             }
 
@@ -3836,6 +4070,7 @@ class PanelArtController {
     }
 
     refreshColours() {
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
         if (this.config.bgUseUIColor) {
             this.#dirtyFlags |= (PanelArtController.DIRTY.BACKGROUND | PanelArtController.DIRTY.TEXT);
             this.#rebuildBackground();
@@ -3846,6 +4081,11 @@ class PanelArtController {
     }
 
     #rebuildBackground() {
+        if (this.config.imageMode || this.config.slideMode) {
+            this.#dirtyFlags &= ~PanelArtController.DIRTY.BACKGROUND;
+            return;
+        }
+
         const crtPal = CrtOverlayEngine.getPhosphor(this.config);
         const shouldBlur = this.config.backgroundEnabled && !this.config.bgUseUIColor;
         const blurR = (shouldBlur && this.config.blurEnabled) ? this.config.blurRadius : 0;
@@ -3896,7 +4136,9 @@ class PanelArtController {
     }
 
     clearTrackDisplay() {
+        if (this.#lifecycle === PanelArtController.LIFECYCLE.SHUTDOWN) return;
         this.#currentTrackPath    = '';
+        this.#currentRawPath      = '';
         this.#trackInfo.title     = 'No track playing';
         this.#trackInfo.artist    = '';
         this.#trackInfo.album     = '';
@@ -4045,6 +4287,7 @@ class PanelArtController {
         if (!images.length) {
             if (interactive) {
                 const f = GdiUtils.prompt('No images found in image folder. Enter a valid path:', 'Set Image Folder', this.config.imageFolder);
+                if (this.#lifecycle === PanelArtController.LIFECYCLE.SHUTDOWN) return;
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
                     const resolved = this.resolveProfileFolder(cleaned);
@@ -4073,12 +4316,14 @@ class PanelArtController {
                 if (img) { try { img.Dispose(); } catch {} }
                 return;
             }
+            this.#disposeScaledMode();
             if (this.#modeImg) { try { this.#modeImg.Dispose(); } catch {} this.#modeImg = null; }
-            if (img) {
+            if (img && img.Width > 0 && img.Height > 0) {
                 this.#modeImg = img;
                 this.#currentModeImgPath = pick.path || '';
                 window.Repaint();
             } else {
+                if (img) { try { img.Dispose(); } catch {} }
                 this.stopImageMode(true);
             }
         });
@@ -4087,6 +4332,7 @@ class PanelArtController {
     stopImageMode(restoreTrack = true) {
         this.#artGenerationToken++;
         this.config.imageMode = false;
+        this.#disposeScaledMode();
         if (this.#modeImg) { try { this.#modeImg.Dispose(); } catch {} this.#modeImg = null; this.#currentModeImgPath = ''; }
         this.requestSave();
 
@@ -4128,9 +4374,19 @@ class PanelArtController {
             return;
         }
 
-        const pick = this.#slideImages[
-            Math.floor(Math.random() * this.#slideImages.length)
-        ];
+        if (this.#slideImages.length === 1 && this.#modeImg &&
+            this.#slideImages[0].path === this.#currentModeImgPath) {
+            return;
+        }
+
+        let pick;
+        if (this.#slideImages.length > 1 && this.#currentModeImgPath) {
+            const candidates = this.#slideImages.filter(img => img.path !== this.#currentModeImgPath);
+            const pool = candidates.length ? candidates : this.#slideImages;
+            pick = pool[Math.floor(Math.random() * pool.length)];
+        } else {
+            pick = this.#slideImages[Math.floor(Math.random() * this.#slideImages.length)];
+        }
 
         this.#imgLoader.load(pick.path).then((img) => {
             const stillCurrent =
@@ -4145,7 +4401,6 @@ class PanelArtController {
                 return;
             }
 
-            // The panel may have become hidden while the image was loading.
             if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
                 if (img) {
                     try { img.Dispose(); } catch {}
@@ -4156,16 +4411,18 @@ class PanelArtController {
                 return;
             }
 
+            this.#disposeScaledMode();
             if (this.#modeImg) {
                 try { this.#modeImg.Dispose(); } catch {}
                 this.#modeImg = null;
             }
 
-            if (img) {
+            if (img && img.Width > 0 && img.Height > 0) {
                 this.#modeImg = img;
                 this.#currentModeImgPath = pick.path || '';
                 window.Repaint();
             } else {
+                if (img) { try { img.Dispose(); } catch {} }
                 this.stopSlideMode(true);
             }
         }).catch(() => {
@@ -4258,6 +4515,7 @@ class PanelArtController {
         if (!this.#slideImages.length) {
             if (interactive) {
                 const f = GdiUtils.prompt('No images found in image folder. Enter a valid path:', 'Set Image Folder', this.config.imageFolder);
+                if (this.#lifecycle === PanelArtController.LIFECYCLE.SHUTDOWN) return;
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
                     const resolved = this.resolveProfileFolder(cleaned);
@@ -4290,6 +4548,7 @@ class PanelArtController {
         this.#slideWasHidden = false;
         this.config.slideMode = false;
         this.#slideImages = null;
+        this.#disposeScaledMode();
         if (this.#modeImg) { try { this.#modeImg.Dispose(); } catch {} this.#modeImg = null; this.#currentModeImgPath = ''; }
         this.requestSave();
 
@@ -4309,7 +4568,7 @@ class PanelArtController {
     }
 
     onPaint(gr) {
-        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE || !window.IsVisible) return;
         const w = window.Width, h = window.Height;
         if (!gr || w <= 0 || h <= 0) return;
 
@@ -4331,8 +4590,19 @@ class PanelArtController {
 
             gr.FillSolidRect(0, 0, w, h, crtPal ? crtPal.bg : GdiUtils.RGB(5, 5, 5));
             if (this.#modeImg && this.#modeImg.Width > 0 && this.#modeImg.Height > 0) {
-                gr.SetInterpolationMode(2);
-                gr.DrawImage(this.#modeImg, inL, inT, dw, dh, 0, 0, this.#modeImg.Width, this.#modeImg.Height);
+                const scaledMode = this.#ensureScaledMode(dw, dh);
+                if (scaledMode && this.#scaledModeRawBmp && typeof gr.GdiAlphaBlend === 'function') {
+                    gr.GdiAlphaBlend(this.#scaledModeRawBmp, inL, inT, dw, dh, 0, 0, dw, dh, 255);
+                } else if (scaledMode) {
+                    gr.DrawImage(scaledMode, inL, inT, dw, dh, 0, 0, dw, dh);
+                } else {
+                    try {
+                        gr.SetInterpolationMode(2);
+                        gr.DrawImage(this.#modeImg, inL, inT, dw, dh, 0, 0, this.#modeImg.Width, this.#modeImg.Height);
+                    } finally {
+                        try { gr.SetInterpolationMode(0); } catch {}
+                    }
+                }
                 if (crtPal) {
                     gr.FillSolidRect(inL, inT, dw, dh, GdiUtils.setAlpha(crtPal.bg, 95));
                 }
@@ -4343,7 +4613,9 @@ class PanelArtController {
             }
             this.#backdrop.drawOverlay(gr, w, h);
 
-            this.#crtEngine.draw(gr, crtB.x, crtB.y, crtB.w, crtB.h, this.config);
+            if (this.config.crtMode) {
+                this.#crtEngine.draw(gr, crtB.x, crtB.y, crtB.w, crtB.h, this.config);
+            }
 
             if (this.config.procBezelMode > 0) {
                 this.#procBezel.draw(gr, b, b, Math.max(10, w - b * 2), Math.max(10, h - b * 2), this.config, this.#resolveProcBezelAccent());
@@ -4394,36 +4666,54 @@ class PanelArtController {
             const srcW = drawBmp.Width;
             const srcH = drawBmp.Height;
 
-            if (this.#glitchBlackout) {
-                const sliceCount = 5;
-                const sliceH = Math.max(6, Math.floor(ar.h / sliceCount));
-                const maxJitter = Math.round((this.#glitchFrame - 0.5) * 36);
+            if (srcW > 0 && srcH > 0) {
+                if (this.#glitchBlackout) {
+                    const sliceCount = 5;
+                    const sliceH = Math.max(6, Math.floor(ar.h / sliceCount));
+                    const maxJitter = Math.round((this.#glitchFrame - 0.5) * 36);
 
-                for (let sy = 0; sy < ar.h; sy += sliceH) {
-                    const curH = Math.min(sliceH, ar.h - sy);
-                    const dx = ((Math.floor(sy / sliceH) % 2 === 0) ? maxJitter : -maxJitter);
-                    const srcSy = Math.min(srcH - 1, Math.floor((sy / ar.h) * srcH));
-                    const srcSh = Math.max(1, Math.min(srcH - srcSy, Math.floor((curH / ar.h) * srcH)));
-                    gr.DrawImage(drawBmp, ar.x + dx, ar.y + sy, ar.w, curH, 0, srcSy, srcW, srcSh);
-                }
-            } else {
-                if (this.config.showGlow && this.config.opGlow > 0 && !this.config.overlayAllOff && this.#backdrop.glowBmp) {
-                    const gx = Math.floor(ar.x + (ar.w - this.#backdrop.glowSize) / 2);
-                    const gy = Math.floor(ar.y + (ar.h - this.#backdrop.glowSize) / 2);
-                    gr.DrawImage(this.#backdrop.glowBmp, gx, gy, this.#backdrop.glowSize, this.#backdrop.glowSize, 0, 0, this.#backdrop.glowBmp.Width, this.#backdrop.glowBmp.Height);
-                }
-                if (drawBmp === this.#coverImg) gr.SetInterpolationMode(2);
-
-                if (this.#glitchFrame > 0 && this.config.glitchEnabled) {
-                    const jx = Math.round((Math.random() - 0.5) * 8);
-                    const jy = Math.round((Math.random() - 0.5) * 4);
-                    gr.DrawImage(drawBmp, ar.x + jx, ar.y + jy, ar.w, ar.h, 0, 0, srcW, srcH);
+                    for (let sy = 0; sy < ar.h; sy += sliceH) {
+                        const curH = Math.min(sliceH, ar.h - sy);
+                        const dx = ((Math.floor(sy / sliceH) % 2 === 0) ? maxJitter : -maxJitter);
+                        const srcSy = Math.min(srcH - 1, Math.floor((sy / ar.h) * srcH));
+                        const srcSh = Math.max(1, Math.min(srcH - srcSy, Math.floor((curH / ar.h) * srcH)));
+                        gr.DrawImage(drawBmp, ar.x + dx, ar.y + sy, ar.w, curH, 0, srcSy, srcW, srcSh);
+                    }
                 } else {
-                    gr.DrawImage(drawBmp, ar.x, ar.y, ar.w, ar.h, 0, 0, srcW, srcH);
-                }
+                    if (this.config.showGlow && this.config.opGlow > 0 && !this.config.overlayAllOff && this.#backdrop.glowBmp) {
+                        const gx = Math.floor(ar.x + (ar.w - this.#backdrop.glowSize) / 2);
+                        const gy = Math.floor(ar.y + (ar.h - this.#backdrop.glowSize) / 2);
+                        try {
+                            gr.SetInterpolationMode(2);
+                            gr.DrawImage(this.#backdrop.glowBmp, gx, gy, this.#backdrop.glowSize, this.#backdrop.glowSize, 0, 0, this.#backdrop.glowBmp.Width, this.#backdrop.glowBmp.Height);
+                        } finally {
+                            try { gr.SetInterpolationMode(0); } catch {}
+                        }
+                    }
 
-                if (crtPal) {
-                    gr.FillSolidRect(ar.x, ar.y, ar.w, ar.h, GdiUtils.setAlpha(crtPal.bg, 90));
+                    if (this.#glitchFrame > 0 && this.config.glitchEnabled) {
+                        const jx = Math.round((Math.random() - 0.5) * 8);
+                        const jy = Math.round((Math.random() - 0.5) * 4);
+                        try {
+                            if (drawBmp === this.#coverImg) gr.SetInterpolationMode(2);
+                            gr.DrawImage(drawBmp, ar.x + jx, ar.y + jy, ar.w, ar.h, 0, 0, srcW, srcH);
+                        } finally {
+                            if (drawBmp === this.#coverImg) { try { gr.SetInterpolationMode(0); } catch {} }
+                        }
+                    } else if (drawBmp === this.#scaledCoverBmp && this.#scaledCoverRawBmp && typeof gr.GdiAlphaBlend === 'function') {
+                        gr.GdiAlphaBlend(this.#scaledCoverRawBmp, ar.x, ar.y, ar.w, ar.h, 0, 0, ar.w, ar.h, 255);
+                    } else {
+                        try {
+                            if (drawBmp === this.#coverImg) gr.SetInterpolationMode(2);
+                            gr.DrawImage(drawBmp, ar.x, ar.y, ar.w, ar.h, 0, 0, srcW, srcH);
+                        } finally {
+                            if (drawBmp === this.#coverImg) { try { gr.SetInterpolationMode(0); } catch {} }
+                        }
+                    }
+
+                    if (crtPal) {
+                        gr.FillSolidRect(ar.x, ar.y, ar.w, ar.h, GdiUtils.setAlpha(crtPal.bg, 90));
+                    }
                 }
             }
         }
@@ -4435,7 +4725,11 @@ class PanelArtController {
                 tx += Math.round((Math.random() - 0.5) * 10);
                 ty += Math.round((Math.random() - 0.5) * 4);
             }
-            gr.DrawImage(this.#textBlockBmp, tx, ty, this.#textBlockW, this.#textBlockH, 0, 0, this.#textBlockW, this.#textBlockH);
+            if (this.#textBlockRawBmp && typeof gr.GdiAlphaBlend === 'function') {
+                gr.GdiAlphaBlend(this.#textBlockRawBmp, tx, ty, this.#textBlockW, this.#textBlockH, 0, 0, this.#textBlockW, this.#textBlockH, 255);
+            } else {
+                gr.DrawImage(this.#textBlockBmp, tx, ty, this.#textBlockW, this.#textBlockH, 0, 0, this.#textBlockW, this.#textBlockH);
+            }
         }
 
         if (this.#glitchFrame > 0 && this.config.glitchEnabled) {
@@ -4447,7 +4741,9 @@ class PanelArtController {
         }
         this.#backdrop.drawOverlay(gr, w, h);
 
-        this.#crtEngine.draw(gr, crtB.x, crtB.y, crtB.w, crtB.h, this.config);
+        if (this.config.crtMode) {
+            this.#crtEngine.draw(gr, crtB.x, crtB.y, crtB.w, crtB.h, this.config);
+        }
 
         if (this.config.procBezelMode > 0) {
             this.#procBezel.draw(gr, b, b, Math.max(10, w - b * 2), Math.max(10, h - b * 2), this.config, this.#resolveProcBezelAccent());
@@ -4520,17 +4816,17 @@ class PanelArtController {
                 textRect.y = flt === 'top' ? drawY + drawH + Math.floor(pad * 0.5) : inT + tPad;
                 textRect.h = flt === 'top' ? Math.max(10, h - inB - textRect.y - tGapV) : Math.max(10, drawY - Math.floor(pad * 0.5) - textRect.y);
             } else if (flt === 'stretch') {
-                artRect = { 
-                    x: inL + pad, 
-                    y: inT + pad, 
-                    w: Math.max(10, contentW - pad * 2), 
-                    h: Math.max(10, contentH - pad * 2) 
+                artRect = {
+                    x: inL + pad,
+                    y: inT + pad,
+                    w: Math.max(10, contentW - pad * 2),
+                    h: Math.max(10, contentH - pad * 2)
                 };
-                textRect = { 
-                    x: inL + tPad, 
-                    y: inT + tPad, 
-                    w: Math.max(10, contentW - tPad * 2), 
-                    h: Math.max(10, contentH - tPad * 2) 
+                textRect = {
+                    x: inL + tPad,
+                    y: inT + tPad,
+                    w: Math.max(10, contentW - tPad * 2),
+                    h: Math.max(10, contentH - tPad * 2)
                 };
             }
         }
@@ -4650,10 +4946,23 @@ class PanelArtController {
         window.Repaint();
     }
 
+    #measureWidthFast(gr, text, font) {
+        if (!text || !font) return 0;
+        try {
+            const w = gr.CalcTextWidth(text, font);
+            if (Number.isFinite(w)) return w;
+        } catch {}
+        try {
+            const m = gr.MeasureString(text, font, 0, 0, 10000, 10000);
+            return (m && Number.isFinite(m.Width)) ? m.Width : 0;
+        } catch {
+            return 0;
+        }
+    }
+
     #truncateTextToFit(gr, text, font, maxW) {
         if (!text || maxW <= 0) return '';
-        const m = gr.MeasureString(text, font, 0, 0, 10000, 10000);
-        if (m.Width <= maxW) return text;
+        if (this.#measureWidthFast(gr, text, font) <= maxW) return text;
 
         let low = 0;
         let high = text.length;
@@ -4662,8 +4971,7 @@ class PanelArtController {
         while (low <= high) {
             const mid = (low + high) >>> 1;
             const sub = text.substring(0, mid) + '\u2026';
-            const sm = gr.MeasureString(sub, font, 0, 0, 10000, 10000);
-            if (sm.Width <= maxW) {
+            if (this.#measureWidthFast(gr, sub, font) <= maxW) {
                 best = sub;
                 low = mid + 1;
             } else {
@@ -4775,6 +5083,9 @@ class PanelArtController {
             if (!failed && bmp) {
                 this.#textBlockBmp = bmp;
                 bmp = null;
+                if (typeof this.#textBlockBmp.CreateRawBitmap === 'function') {
+                    try { this.#textBlockRawBmp = this.#textBlockBmp.CreateRawBitmap(); } catch { this.#textBlockRawBmp = null; }
+                }
             } else {
                 if (bmp) {
                     try { bmp.Dispose(); } catch {}
@@ -4944,6 +5255,9 @@ class PanelArtController {
         if (!failed && bmp) {
             this.#textBlockBmp = bmp;
             bmp = null;
+            if (typeof this.#textBlockBmp.CreateRawBitmap === 'function') {
+                try { this.#textBlockRawBmp = this.#textBlockBmp.CreateRawBitmap(); } catch { this.#textBlockRawBmp = null; }
+            }
         } else {
             if (bmp) {
                 try { bmp.Dispose(); } catch {}
@@ -4953,8 +5267,8 @@ class PanelArtController {
 
         this.#dirtyFlags &= ~PanelArtController.DIRTY.TEXT;
     }
-	
-#getSliderMeta(target) {
+
+    #getSliderMeta(target) {
         switch (target) {
             case 'BlurRadius':     return { key: 'blurRadius',      label: 'Blur Radius',         min: 0, max: 254, unit: '',   step: 5 };
             case 'DarkenValue':    return { key: 'darkenValue',     label: 'Darken Backdrop',     min: 0, max: 50,  unit: '%',  step: 2 };
@@ -4999,19 +5313,25 @@ class PanelArtController {
     #drawBezelToast(gr, w, h) {
         const font = this.getHudFont();
         const text = this.#bezelNotifyText;
-        const measuredW = Math.ceil(gr.MeasureString(text, font, 0, 0, 10000, 10000).Width);
+        let measuredW = 0;
+        try {
+            const tw = gr.CalcTextWidth(text, font);
+            if (Number.isFinite(tw) && tw > 0) measuredW = Math.ceil(tw);
+        } catch {}
         const boxH = Math.max(20, this.scale(24));
-        const boxW = Math.min(w - this.scale(20), Math.max(this.scale(130), measuredW + this.scale(24)));
+        const maxW = Math.max(10, w - this.scale(20));
+        const boxW = Math.min(maxW, Math.max(this.scale(130), measuredW + this.scale(24)));
         const bx = Math.floor((w - boxW) / 2);
-        const by = h - Math.max(24, this.scale(32));
+        const by = Math.max(0, h - Math.max(24, this.scale(32)));
         gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 190));
         gr.DrawString(text, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
     }
-
-    // ========================================================================================
+	
+// ========================================================================================
     // CONTEXT MENU (DECLARATIVE MENU BUILDER)
     // ========================================================================================
     showContextMenu(x, y) {
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return false;
         if (this.#opacityTarget) {
             this.#opacityTarget = null;
             window.Repaint();
@@ -5022,6 +5342,7 @@ class PanelArtController {
         const bezelNames = this.listBezelNames();
         const resolvedImageFolder = this.resolveProfileFolder(cfg.imageFolder);
         const crtScanActive = Boolean(cfg.crtMode && cfg.crtScanlines !== false);
+        const isShut = () => this.#lifecycle === PanelArtController.LIFECYCLE.SHUTDOWN;
 
         const reloadTrackOrDisplay = () => {
             this.#scanner.clearCaches();
@@ -5033,7 +5354,7 @@ class PanelArtController {
         const pickNormColor = (cur) => {
             let c;
             try { c = utils.ColourPicker(window.ID, cur >>> 0); } catch { return null; }
-            if (c === null || c === undefined || c === -1) return null;
+            if (isShut() || c === null || c === undefined || c === -1) return null;
             const col = (0xFF000000 | c) >>> 0;
             return (col !== (cur >>> 0)) ? col : null;
         };
@@ -5124,7 +5445,7 @@ class PanelArtController {
             appearM.addSubMenu('Fonts', (fontM) => {
                 const promptFont = (label, nameKey, sizeKey, minSz, maxSz) => {
                     const f = GdiUtils.prompt(`${label} Font Name:`, 'Typography', cfg[nameKey]);
-                    if (f === null) return;
+                    if (isShut() || f === null) return;
                     if (f.trim()) {
                         const resolved = GdiUtils.resolveInstalledFont(f.trim());
                         if (resolved) {
@@ -5135,17 +5456,19 @@ class PanelArtController {
                         }
                     }
                     const s = GdiUtils.prompt(`${label} Font Size (pt):`, 'Typography', cfg[sizeKey]);
-                    if (s !== null && s.trim() !== '') {
-                        const n = parseInt(s, 10);
-                        if (!Number.isNaN(n)) {
-                            cfg[sizeKey] = GdiUtils.clamp(n, minSz, maxSz);
+                    if (isShut() || s === null) return;
+                    const trimmed = s.trim();
+                    if (trimmed !== '') {
+                        const n = Number(trimmed);
+                        if (Number.isFinite(n)) {
+                            cfg[sizeKey] = GdiUtils.clamp(Math.round(n), minSz, maxSz);
                             this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
                         }
                     }
                 };
-                fontM.addItem(`Title Font... (${GdiUtils.escapeMenuLabel(cfg.titleFontName)}, ${cfg.titleFontSize}pt)`, () => promptFont('Title', 'titleFontName', 'titleFontSize', 12, 100));
-                fontM.addItem(`Artist Font... (${GdiUtils.escapeMenuLabel(cfg.artistFontName)}, ${cfg.artistFontSize}pt)`, () => promptFont('Artist', 'artistFontName', 'artistFontSize', 10, 80));
-                fontM.addItem(`Extra Info Font... (${GdiUtils.escapeMenuLabel(cfg.extraFontName)}, ${cfg.extraFontSize}pt)`, () => promptFont('Extra Info', 'extraFontName', 'extraFontSize', 8, 60));
+                fontM.addItem(`Title Font... (${cfg.titleFontName}, ${cfg.titleFontSize}pt)`, () => promptFont('Title', 'titleFontName', 'titleFontSize', 12, 100));
+                fontM.addItem(`Artist Font... (${cfg.artistFontName}, ${cfg.artistFontSize}pt)`, () => promptFont('Artist', 'artistFontName', 'artistFontSize', 10, 80));
+                fontM.addItem(`Extra Info Font... (${cfg.extraFontName}, ${cfg.extraFontSize}pt)`, () => promptFont('Extra Info', 'extraFontName', 'extraFontSize', 8, 60));
             });
 
             appearM.addSeparator();
@@ -5259,17 +5582,12 @@ class PanelArtController {
                     });
                 });
                 crtM.addSubMenu('CRT Bezel', (bzM) => {
-                    bzM.addItem(CrtOverlayEngine.BEZEL_LABELS[0], () => {
-                        cfg.crtBezel = 0;
-                        cfg.crtMode = true;
-                        this.applyCrtChange();
-                    }, { radio: cfg.crtMode && cfg.crtBezel === 0 });
-                    CrtOverlayEngine.BEZEL_LABELS.slice(1).forEach((lbl, i) => {
+                    CrtOverlayEngine.BEZEL_LABELS.forEach((lbl, i) => {
                         bzM.addItem(lbl, () => {
-                            cfg.crtBezel = i + 1;
+                            cfg.crtBezel = i;
                             cfg.crtMode = true;
                             this.applyCrtChange();
-                        }, { radio: cfg.crtMode && cfg.crtBezel === i + 1 });
+                        }, { radio: cfg.crtMode && cfg.crtBezel === i });
                     });
                     bzM.addSeparator();
                     bzM.addItem(`Adjust Bezel Size... (${cfg.crtBezelSize}px)`, () => {
@@ -5527,7 +5845,7 @@ class PanelArtController {
 
                     bezelNames.forEach((name, bi) => {
                         const shortName = name.length > 42 ? `...${name.substring(name.length - 39)}` : name;
-                        bezelM.addItem(GdiUtils.escapeMenuLabel(shortName), () => {
+                        bezelM.addItem(shortName, () => {
                             cfg.bezelEnabled = true;
                             cfg.bezelFile = name;
                             this.loadBezel();
@@ -5559,6 +5877,7 @@ class PanelArtController {
                     bezelM.addSeparator();
                     bezelM.addItem('Set Bezel Folder...', () => {
                         const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
+                        if (isShut()) return;
                         if (f) {
                             const cleaned = GdiUtils.sanitizePath(f);
                             const resolved = this.resolveProfileFolder(cleaned);
@@ -5566,6 +5885,7 @@ class PanelArtController {
                                 cfg.bezelFolder = cleaned;
                                 this.#cachedBezelImages = null;
                                 this.#cachedBezelFolder = null;
+                                this.#backdrop.resetFailures();
                                 this.loadBezel();
                                 this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
                                 this.#rebuildOverlay();
@@ -5576,6 +5896,7 @@ class PanelArtController {
                     bezelM.addItem('Reload Bezel List', () => {
                         this.#cachedBezelImages = null;
                         this.#cachedBezelFolder = null;
+                        this.#backdrop.resetFailures();
                         this.loadBezel();
                         this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
                         this.#rebuildOverlay();
@@ -5625,6 +5946,7 @@ class PanelArtController {
         m.addSubMenu('Artwork', (artM) => {
             artM.addItem('Reload Artwork', () => {
                 this.#scanner.clearCaches();
+                this.#backdrop.resetFailures();
                 this.#slideImages = null;
                 this.#cachedBezelImages = null;
                 this.#cachedBezelFolder = null;
@@ -5653,6 +5975,7 @@ class PanelArtController {
             artM.addSeparator();
             artM.addItem('Add Custom Folder Path...', () => {
                 const f = GdiUtils.prompt('Enter folder path for artwork search:', 'Add Custom Artwork Folder', '');
+                if (isShut()) return;
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
                     const resolved = this.resolveProfileFolder(cleaned);
@@ -5676,7 +5999,7 @@ class PanelArtController {
                 artM.addSeparator();
                 this.#customFolders.forEach((f, i) => {
                     const shortName = f.length > 45 ? `...${f.substring(f.length - 42)}` : f;
-                    artM.addItem(`Remove: ${GdiUtils.escapeMenuLabel(shortName)}`, () => {
+                    artM.addItem(`Remove: ${shortName}`, () => {
                         this.#customFolders.splice(i, 1);
                         this.saveAll();
                         reloadTrackOrDisplay();
@@ -5693,6 +6016,7 @@ class PanelArtController {
             artM.addSeparator();
             artM.addItem((resolvedImageFolder && utils.IsDirectory(resolvedImageFolder)) ? 'Change Image Folder...' : 'Set Image Folder...', () => {
                 const f = GdiUtils.prompt('Enter custom image folder path for slideshow/display:', 'Set Image Folder', cfg.imageFolder);
+                if (isShut()) return;
                 if (f) {
                     const cleaned = GdiUtils.sanitizePath(f);
                     const resolved = this.resolveProfileFolder(cleaned);
@@ -5720,6 +6044,7 @@ class PanelArtController {
                 this.#scanner.clearCaches();
                 this.#crtEngine.invalidate();
                 this.#procBezel.invalidate();
+                this.#backdrop.resetFailures();
                 this.loadBezel();
                 this.#applyTextMode(this.config.textDisplayMode);
                 this.#dirtyFlags = PanelArtController.DIRTY.ALL;
@@ -5731,6 +6056,7 @@ class PanelArtController {
 
             maintM.addItem('Factory Reset (All Settings & Folders)...', () => {
                 const confirm = GdiUtils.prompt('Type YES to reset all settings, custom folders and paths to factory defaults:', 'Confirm Factory Reset', '');
+                if (isShut()) return;
                 if (confirm?.toUpperCase() === 'YES') {
                     this.stopSlideMode(false);
                     this.stopImageMode(false);
@@ -5744,6 +6070,7 @@ class PanelArtController {
                     this.#scanner.clearCaches();
                     this.#crtEngine.invalidate();
                     this.#procBezel.invalidate();
+                    this.#backdrop.resetFailures();
                     this.#cachedBezelImages = null;
                     this.#cachedBezelFolder = null;
                     this.#slideImages = null;
@@ -5759,6 +6086,7 @@ class PanelArtController {
         });
 
         const selected = m.track(x, y);
+        if (isShut()) return true;
         if (selected === 0) return true;
 
         this.requestSave();
@@ -5775,6 +6103,10 @@ class PanelArtController {
         const h = window.Height;
 
         if (w <= 0 || h <= 0) {
+            if (this.#repaintTimer) {
+                window.ClearTimeout(this.#repaintTimer);
+                this.#repaintTimer = null;
+            }
             this.#syncSlideVisibility();
             return;
         }
@@ -5790,9 +6122,8 @@ class PanelArtController {
 
         this.#crtEngine.invalidate();
         this.#procBezel.invalidate();
+        this.#backdrop.invalidateOverlay();
         this.#dirtyFlags = PanelArtController.DIRTY.ALL;
-        this.#rebuildBackground();
-        this.#rebuildOverlay();
         this.requestRepaint();
     }
 
@@ -5825,23 +6156,29 @@ class PanelArtController {
     }
 
     onAlbumArtDone(handle, art_id, image, image_path) {
+        let validImg = image;
+        if (validImg && (validImg.Width <= 0 || validImg.Height <= 0)) {
+            try { validImg.Dispose(); } catch {}
+            validImg = null;
+        }
+
         if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) {
-            if (image) { try { image.Dispose(); } catch {} }
+            if (validImg) { try { validImg.Dispose(); } catch {} }
             return;
         }
 
         if (!this.#asyncArtToken || this.#asyncArtToken !== this.#artGenerationToken ||
             (this.#asyncArtRawPath && handle?.RawPath && handle.RawPath !== this.#asyncArtRawPath)) {
-            if (image) { try { image.Dispose(); } catch {} }
+            if (validImg) { try { validImg.Dispose(); } catch {} }
             return;
         }
         this.#asyncArtToken = 0;
         this.#asyncArtRawPath = '';
 
-        if (image) {
+        if (validImg) {
             this.#disposeScaledCover();
             if (this.#coverImg) { try { this.#coverImg.Dispose(); } catch {} }
-            this.#coverImg = image;
+            this.#coverImg = validImg;
             this.#currentCoverPath = image_path || '';
             if (this.#currentArtKey) {
                 if (this.#scanner.isImageFilePath(this.#currentCoverPath)) {
@@ -5889,6 +6226,7 @@ class PanelArtController {
     }
 
     setOpacity(target, val) {
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
         const meta = this.#getSliderMeta(target);
         if (!meta) return;
         const clamped = GdiUtils.clamp(val, meta.min, meta.max);
@@ -5966,6 +6304,7 @@ class PanelArtController {
     }
 
     setOpacityTarget(target) {
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
         if (this.#opacityTarget === target) return;
         this.#opacityTarget = target;
         window.Repaint();
@@ -5985,6 +6324,7 @@ class PanelArtController {
             this.#scanner.clearCaches();
             this.#crtEngine.invalidate();
             this.#procBezel.invalidate();
+            this.#backdrop.resetFailures();
             this.#slideImages = null;
             this.loadBezel();
             this.#rebuildBackground();
@@ -6005,10 +6345,15 @@ class PanelArtController {
         if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
 
         if (name === 'LcdThemeSync' && typeof info === 'string') {
-            if (this.config.syncLcdTheme && !this.config.useCustomTextColor) {
-                const themeName = String(info);
+            const themeName = String(info);
+            if (themeName !== '~Preview' &&
+                this.config.syncLcdTheme &&
+                !this.config.useCustomTextColor &&
+                PanelArtController.LCD_THEMES.some(t => t.name.toLowerCase() === themeName.toLowerCase()) &&
+                this.config.currentLcdTheme.toLowerCase() !== themeName.toLowerCase()) {
                 this.config.currentLcdTheme = themeName;
                 this.#dirtyFlags |= PanelArtController.DIRTY.TEXT;
+                this.requestSave();
                 window.Repaint();
             }
             return;
@@ -6045,7 +6390,7 @@ class PanelArtController {
     }
 
     onMetadbChanged(handle_list, fromhook) {
-        if (fromhook || !handle_list) return;
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE || fromhook || !handle_list) return;
         try {
             let target = null;
             if (fb.IsPlaying) {
@@ -6081,6 +6426,7 @@ class PanelArtController {
     }
 
     onFontChanged() {
+        if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE) return;
         GdiUtils.refreshDpi();
         this.#dpiScale = GdiUtils.dpiScale;
         this.#fonts.clear();
@@ -6153,6 +6499,7 @@ class PanelArtController {
         if (this.#pendingSearchTimer) { window.ClearTimeout(this.#pendingSearchTimer); this.#pendingSearchTimer = null; }
 
         this.#disposeScaledCover();
+        this.#disposeScaledMode();
         if (this.#coverImg) { try { this.#coverImg.Dispose(); } catch {} this.#coverImg = null; }
         if (this.#modeImg)  { try { this.#modeImg.Dispose(); }  catch {} this.#modeImg = null; }
         if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
@@ -6195,42 +6542,60 @@ function on_mouse_leave() {
 }
 
 function on_playback_new_track(metadb) {
+    if (!app.isLive) return;
     app.loadArtworkForTrack(metadb, true);
 }
 
 function on_playback_stop(reason) {
+    if (!app.isLive) return;
     if (reason !== 2) app.clearTrackDisplay();
 }
 
-function on_playback_pause()    { window.Repaint(); }
-function on_playback_starting() { window.Repaint(); }
-function on_playback_seek()     { window.Repaint(); }
+function on_playback_pause() {
+    if (!app.isLive) return;
+    app.requestRepaint();
+}
+
+function on_playback_starting() {
+    if (!app.isLive) return;
+    app.requestRepaint();
+}
+
+function on_playback_seek() {}
 
 function on_selection_changed() {
-    if (fb.IsPlaying) return;
+    if (!app.isLive || fb.IsPlaying) return;
     try {
         const sel = fb.GetSelection();
-        if (sel?.Path) app.loadArtworkForTrack(sel, false);
+        if (sel?.Path && !app.isSameSelectedTrack(sel)) {
+            app.loadArtworkForTrack(sel, false);
+        }
     } catch {}
 }
 
 function on_item_focus_change() {
-    if (fb.IsPlaying) return;
+    if (!app.isLive || fb.IsPlaying) return;
     try {
-        const sel = fb.GetSelection();
-        if (sel?.Path) app.loadArtworkForTrack(sel, false);
+        const focus = (typeof fb.GetFocusItem === 'function') ? fb.GetFocusItem() : null;
+        const target = focus?.Path ? focus : fb.GetSelection();
+        if (target?.Path && !app.isSameSelectedTrack(target)) {
+            app.loadArtworkForTrack(target, false);
+        }
     } catch {}
 }
 
 function on_colours_changed() {
+    if (!app.isLive) return;
     app.refreshColours();
 }
 
 function on_font_changed() {
+    if (!app.isLive) return;
     app.onFontChanged();
 }
 
 function on_metadb_changed(handle_list, fromhook) {
+    if (!app.isLive) return;
     app.onMetadbChanged(handle_list, fromhook);
 }
 
@@ -6247,11 +6612,12 @@ function on_mouse_wheel(step) {
 }
 
 function on_mouse_rbtn_up(x, y, mask) {
-    if (mask & 4) return false;
+    if (!app.isLive || (mask & 4)) return false;
     return app.showContextMenu(x, y);
 }
 
 function on_mouse_lbtn_dblclk() {
+    if (!app.isLive) return;
     if (app.config.slideMode) {
         app.stopSlideMode();
     } else if (app.config.imageMode) {
@@ -6262,6 +6628,7 @@ function on_mouse_lbtn_dblclk() {
 }
 
 function on_mouse_lbtn_up() {
+    if (!app.isLive) return;
     app.setOpacityTarget(null);
 }
 
@@ -6281,5 +6648,3 @@ function on_script_unload() {
 
 // Initialize Controller
 app.init();
-	
-	

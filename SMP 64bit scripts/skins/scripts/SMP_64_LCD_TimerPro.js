@@ -1,6 +1,6 @@
 'use strict';
 		   // ======== AUTHOR L.E.D. AI ASSISTED ======== \\
-		  // ======== SMP 64bit LCD TimerPro v3.2 ========= \\
+		  // ======== SMP 64bit LCD TimerPro v3.3 ========= \\
 	     // ====== LCD Timer + CRT Mode + Proc Bezels ===== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit LCD TimerPro', { 
     author: 'L.E.D.', 
-    version: '3.2', 
+    version: '3.3', 
     features: { grab_focus: true } 
 });
 
@@ -71,8 +71,8 @@ class GdiUtils {
 
     static blendColours(c1, c2, f) {
         const t = this.clamp(f, 0, 1);
-        const r1 = (c1 >> 16) & 0xFF, g1 = (c1 >> 8) & 0xFF, b1 = c1 & 0xFF;
-        const r2 = (c2 >> 16) & 0xFF, g2 = (c2 >> 8) & 0xFF, b2 = c2 & 0xFF;
+        const r1 = (c1 >>> 16) & 0xFF, g1 = (c1 >>> 8) & 0xFF, b1 = c1 & 0xFF;
+        const r2 = (c2 >>> 16) & 0xFF, g2 = (c2 >>> 8) & 0xFF, b2 = c2 & 0xFF;
         const r = Math.round(r1 + t * (r2 - r1)) & 0xFF;
         const g = Math.round(g1 + t * (g2 - g1)) & 0xFF;
         const b = Math.round(b1 + t * (b2 - b1)) & 0xFF;
@@ -85,6 +85,12 @@ class GdiUtils {
         const g = Math.floor(((col >>> 8) & 255) + (255 - ((col >>> 8) & 255)) * t);
         const b = Math.floor((col & 255) + (255 - (col & 255)) * t);
         return this.RGB(r, g, b);
+    }
+
+    static basename(path) {
+        const s = String(path || '');
+        const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+        return idx === -1 ? s : s.substring(idx + 1);
     }
 
     static sanitizePath(str) {
@@ -106,6 +112,23 @@ class GdiUtils {
         } catch {
             return null;
         }
+    }
+
+    static measureTextWidth(gr, text, font, fallbackW = 0) {
+        if (!gr || !font) return fallbackW;
+        const s = String(text ?? '');
+        if (!s) return 0;
+        if (typeof gr.CalcTextWidth === 'function') {
+            try {
+                const w = gr.CalcTextWidth(s, font);
+                if (Number.isFinite(w) && w >= 0) return Math.ceil(w);
+            } catch {}
+        }
+        try {
+            const info = gr.MeasureString(s, font, 0, 0, 10000, 10000);
+            if (info && Number.isFinite(info.Width) && info.Width >= 0) return Math.ceil(info.Width);
+        } catch {}
+        return fallbackW;
     }
 
     static to2DPoints(pts) {
@@ -187,7 +210,7 @@ class MenuBuilder {
         );
 
         // Only radio items use the mutual-exclusion bullet
-        if (opts.radio) {
+        if (opts.radio && !opts.checked) {
             this.#menu.CheckMenuRadioItem(id, id, id);
         }
 
@@ -358,8 +381,13 @@ class SettingsSchema {
                 return GdiUtils.clamp(Math.round(n), f.min, f.max);
             }
             case 'color': {
+                if (typeof raw === 'boolean') return fallback;
+                if (typeof raw === 'string' && raw.trim() === '') return fallback;
                 const n = Number(raw);
-                return (Number.isFinite(n) && (n >>> 0) !== 0) ? (n >>> 0) : fallback;
+                if (!Number.isFinite(n)) return fallback;
+                const u = n >>> 0;
+                if (u === 0) return fallback;
+                return ((u >>> 24) === 0 ? (0xFF000000 | u) : u) >>> 0;
             }
             case 'path': {
                 const s = GdiUtils.sanitizePath(String(raw || ''));
@@ -379,7 +407,7 @@ class SettingsSchema {
         if (!raw || typeof raw !== 'object') return out;
         for (const f of this.FIELDS) {
             if (Object.prototype.hasOwnProperty.call(raw, f.key)) {
-                out[f.key] = this.coerce(f, raw[f.key], base[f.key]);
+                out[f.key] = this.coerce(f, raw[f.key], f.def);
             }
         }
         return out;
@@ -468,29 +496,32 @@ class FontRegistry {
         const testText = text && text.trim().length > 0 ? text : '-88:88';
         const name = (typeof fontName === 'string' && fontName.trim().length > 0) ? fontName.trim() : 'Segoe UI';
 
+        const fits = (f) => {
+            if (!f) return false;
+            const fw = GdiUtils.measureTextWidth(gr, testText, f, maxW + 1);
+            const fh = Number.isFinite(f.Height) && f.Height > 0 ? f.Height : 0;
+            return fw <= maxW && fh <= maxH;
+        };
+
         const topFont = this.get(name, maxBound, fontStyle);
         if (topFont) {
-            const topM = gr.MeasureString(testText, topFont, 0, 0, 9999, 9999);
-            if (topM.Width <= maxW && topM.Height <= maxH) return maxBound;
-            if (topM.Width > 0 && topM.Height > 0) {
-                const est = Math.round(maxBound * Math.min(maxW / topM.Width, maxH / topM.Height));
+            const topW = GdiUtils.measureTextWidth(gr, testText, topFont, 0);
+            const topH = Number.isFinite(topFont.Height) && topFont.Height > 0 ? topFont.Height : 0;
+            if (topW <= maxW && topH <= maxH) return maxBound;
+            if (topW > 0 && topH > 0) {
+                const est = Math.round(maxBound * Math.min(maxW / topW, maxH / topH));
                 let low = Math.max(minBound, est - 4);
                 let high = Math.min(maxBound - 1, est + 4);
                 const lowFont = this.get(name, low, fontStyle);
-                if (lowFont) {
-                    const lowM = gr.MeasureString(testText, lowFont, 0, 0, 9999, 9999);
-                    if (lowM.Width > maxW || lowM.Height > maxH) {
-                        high = low - 1;
-                        low = minBound;
-                    }
+                if (lowFont && !fits(lowFont)) {
+                    high = low - 1;
+                    low = minBound;
                 }
                 let best = minBound;
                 while (low <= high) {
                     const mid = (low + high) >>> 1;
                     const f = this.get(name, mid, fontStyle);
-                    if (!f) { high = mid - 1; continue; }
-                    const m = gr.MeasureString(testText, f, 0, 0, 9999, 9999);
-                    if (m.Width <= maxW && m.Height <= maxH) {
+                    if (fits(f)) {
                         best = mid;
                         low = mid + 1;
                     } else {
@@ -505,12 +536,12 @@ class FontRegistry {
 
     truncateToFit(gr, text, font, maxW) {
         if (!text || !font) return '';
-        if (gr.MeasureString(text, font, 0, 0, 9999, 9999).Width <= maxW) return text;
+        if (GdiUtils.measureTextWidth(gr, text, font, 0) <= maxW) return text;
         let low = 0, high = text.length, best = 0;
         while (low <= high) {
             const mid = (low + high) >>> 1;
             const sub = `${text.slice(0, mid)}...`;
-            if (gr.MeasureString(sub, font, 0, 0, 9999, 9999).Width <= maxW) {
+            if (GdiUtils.measureTextWidth(gr, sub, font, maxW + 1) <= maxW) {
                 best = mid;
                 low = mid + 1;
             } else {
@@ -625,6 +656,7 @@ class DigitSpriteCache {
     #sprites = new Map();
     #ghostSprites = new Map();
     #key = '';
+    #failedKey = '';
     #digitW = 0;
     #digitH = 0;
     #colonW = 0;
@@ -632,15 +664,18 @@ class DigitSpriteCache {
     #margin = 0;
 
     invalidate() {
+        this.#failedKey = '';
         this.dispose();
     }
 
     dispose() {
         for (const spr of this.#sprites.values()) {
-            if (spr?.bmp) { try { spr.bmp.Dispose(); } catch {} }
+            if (spr?.rawBmp) { try { spr.rawBmp.Dispose(); } catch {} }
+            if (spr?.bmp)    { try { spr.bmp.Dispose(); }    catch {} }
         }
         for (const spr of this.#ghostSprites.values()) {
-            if (spr?.bmp) { try { spr.bmp.Dispose(); } catch {} }
+            if (spr?.rawBmp) { try { spr.rawBmp.Dispose(); } catch {} }
+            if (spr?.bmp)    { try { spr.bmp.Dispose(); }    catch {} }
         }
         this.#sprites.clear();
         this.#ghostSprites.clear();
@@ -662,6 +697,7 @@ class DigitSpriteCache {
         const fontId = isInternal ? 'InternalDigital' : (font?.Name || '');
         const key = `${fontId}|${clockSize}|${themeColor}|${opClock}|${opGhost}|${showShadow ? opShadow : 0}|${showGlow ? opGlow : 0}|${italic ? 1 : 0}|${crtKey}`;
         if (key === this.#key && this.#sprites.size > 0) return;
+        if (key === this.#failedKey) return;
 
         this.dispose();
         this.#key = key;
@@ -717,6 +753,13 @@ class DigitSpriteCache {
             }
         };
 
+        const createRaw = (bmp) => {
+            if (bmp && typeof bmp.CreateRawBitmap === 'function') {
+                try { return bmp.CreateRawBitmap(); } catch {}
+            }
+            return null;
+        };
+
         const glyphs = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', '-'];
 
         if (isInternal) {
@@ -735,7 +778,7 @@ class DigitSpriteCache {
                 let bmp = null, g = null, failed = false;
                 try {
                     bmp = gdi.CreateImage(bmpW, bmpH);
-                    if (!bmp) throw new Error('Unable to create sprite bitmap');
+                    if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create sprite bitmap');
                     g = bmp.GetGraphics();
                     if (!g) throw new Error('Unable to obtain sprite graphics');
                     g.SetSmoothingMode(2);
@@ -763,7 +806,7 @@ class DigitSpriteCache {
                     g = null;
                 }
                 if (!failed && bmp) {
-                    this.#sprites.set(ch, { bmp, w: gw, h: gh, bmpW, bmpH, margin });
+                    this.#sprites.set(ch, { bmp, rawBmp: createRaw(bmp), w: gw, h: gh, bmpW, bmpH, margin });
                     bmp = null;
                 }
                 if (bmp) { try { bmp.Dispose(); } catch {} }
@@ -771,7 +814,7 @@ class DigitSpriteCache {
                 let gBmp = null, gg = null, gFailed = false;
                 try {
                     gBmp = gdi.CreateImage(bmpW, bmpH);
-                    if (!gBmp) throw new Error('Unable to create ghost sprite bitmap');
+                    if (!gBmp || gBmp.Width <= 0 || gBmp.Height <= 0) throw new Error('Unable to create ghost sprite bitmap');
                     gg = gBmp.GetGraphics();
                     if (!gg) throw new Error('Unable to obtain ghost sprite graphics');
                     gg.SetSmoothingMode(2);
@@ -792,7 +835,7 @@ class DigitSpriteCache {
                     gg = null;
                 }
                 if (!gFailed && gBmp) {
-                    this.#ghostSprites.set(ch, { bmp: gBmp, w: gw, h: gh, bmpW, bmpH, margin });
+                    this.#ghostSprites.set(ch, { bmp: gBmp, rawBmp: createRaw(gBmp), w: gw, h: gh, bmpW, bmpH, margin });
                     gBmp = null;
                 }
                 if (gBmp) { try { gBmp.Dispose(); } catch {} }
@@ -800,21 +843,21 @@ class DigitSpriteCache {
         } else {
             if (!font || !gr) return;
             const mRef = gr.MeasureString('8', font, 0, 0, 9999, 9999);
-            this.#digitW = Math.ceil(mRef.Width);
-            this.#digitH = Math.ceil(mRef.Height);
+            this.#digitW = Math.max(1, Math.ceil(mRef.Width));
+            this.#digitH = Math.max(1, Math.ceil(mRef.Height));
             this.#charGap = 0;
 
             for (const ch of glyphs) {
                 const m = gr.MeasureString(ch, font, 0, 0, 9999, 9999);
-                const w = Math.ceil(m.Width);
-                const h = Math.ceil(m.Height);
+                const w = Math.max(1, Math.ceil(m.Width));
+                const h = Math.max(1, Math.ceil(m.Height));
                 const bmpW = w + margin * 2;
                 const bmpH = h + margin * 2;
 
                 let bmp = null, g = null, failed = false;
                 try {
                     bmp = gdi.CreateImage(bmpW, bmpH);
-                    if (!bmp) throw new Error('Unable to create sprite bitmap');
+                    if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create sprite bitmap');
                     g = bmp.GetGraphics();
                     if (!g) throw new Error('Unable to obtain sprite graphics');
                     g.SetTextRenderingHint(4);
@@ -841,7 +884,7 @@ class DigitSpriteCache {
                     g = null;
                 }
                 if (!failed && bmp) {
-                    this.#sprites.set(ch, { bmp, w, h, bmpW, bmpH, margin });
+                    this.#sprites.set(ch, { bmp, rawBmp: createRaw(bmp), w, h, bmpW, bmpH, margin });
                     if (ch === ':') this.#colonW = w;
                     bmp = null;
                 }
@@ -850,7 +893,7 @@ class DigitSpriteCache {
                 let gBmp = null, gg = null, gFailed = false;
                 try {
                     gBmp = gdi.CreateImage(bmpW, bmpH);
-                    if (!gBmp) throw new Error('Unable to create ghost sprite bitmap');
+                    if (!gBmp || gBmp.Width <= 0 || gBmp.Height <= 0) throw new Error('Unable to create ghost sprite bitmap');
                     gg = gBmp.GetGraphics();
                     if (!gg) throw new Error('Unable to obtain ghost sprite graphics');
                     gg.SetTextRenderingHint(4);
@@ -865,7 +908,7 @@ class DigitSpriteCache {
                     gg = null;
                 }
                 if (!gFailed && gBmp) {
-                    this.#ghostSprites.set(ch, { bmp: gBmp, w, h, bmpW, bmpH, margin });
+                    this.#ghostSprites.set(ch, { bmp: gBmp, rawBmp: createRaw(gBmp), w, h, bmpW, bmpH, margin });
                     gBmp = null;
                 }
                 if (gBmp) { try { gBmp.Dispose(); } catch {} }
@@ -876,10 +919,14 @@ class DigitSpriteCache {
                          glyphs.every(ch => this.#ghostSprites.has(ch));
         if (!complete) {
             this.dispose();
+            this.#failedKey = key;
+        } else {
+            this.#failedKey = '';
         }
     }
 
     drawGhostString(gr, ghostStr, startX, startY) {
+        const useAlpha = typeof gr.GdiAlphaBlend === 'function';
         let curX = startX;
         for (let i = 0; i < ghostStr.length; i++) {
             const ch = ghostStr[i];
@@ -889,13 +936,20 @@ class DigitSpriteCache {
             }
             const spr = (ch === ':' || ch === '-') ? this.#ghostSprites.get(ch) : this.#ghostSprites.get('8');
             if (spr) {
-                gr.DrawImage(spr.bmp, curX - spr.margin, startY - spr.margin, spr.bmpW, spr.bmpH, 0, 0, spr.bmpW, spr.bmpH);
+                const dx = curX - spr.margin;
+                const dy = startY - spr.margin;
+                if (useAlpha && spr.rawBmp) {
+                    gr.GdiAlphaBlend(spr.rawBmp, dx, dy, spr.bmpW, spr.bmpH, 0, 0, spr.bmpW, spr.bmpH, 255);
+                } else {
+                    gr.DrawImage(spr.bmp, dx, dy, spr.bmpW, spr.bmpH, 0, 0, spr.bmpW, spr.bmpH);
+                }
             }
             curX += (ch === ':' ? this.#colonW : this.#digitW) + this.#charGap;
         }
     }
 
     drawTimeString(gr, rawTime, startX, startY) {
+        const useAlpha = typeof gr.GdiAlphaBlend === 'function';
         let curX = startX;
         for (let i = 0; i < rawTime.length; i++) {
             const ch = rawTime[i];
@@ -905,7 +959,13 @@ class DigitSpriteCache {
             }
             const spr = this.#sprites.get(ch);
             if (spr) {
-                gr.DrawImage(spr.bmp, curX - spr.margin, startY - spr.margin, spr.bmpW, spr.bmpH, 0, 0, spr.bmpW, spr.bmpH);
+                const dx = curX - spr.margin;
+                const dy = startY - spr.margin;
+                if (useAlpha && spr.rawBmp) {
+                    gr.GdiAlphaBlend(spr.rawBmp, dx, dy, spr.bmpW, spr.bmpH, 0, 0, spr.bmpW, spr.bmpH, 255);
+                } else {
+                    gr.DrawImage(spr.bmp, dx, dy, spr.bmpW, spr.bmpH, 0, 0, spr.bmpW, spr.bmpH);
+                }
             }
             curX += (ch === ':' ? this.#colonW : this.#digitW) + this.#charGap;
         }
@@ -932,20 +992,28 @@ class DigitSpriteCache {
 // 4. MODE 1 TEXT COMPOSITE ENGINE (PRE-BAKED COMPOSITE SURFACE)
 // ============================================================================================
 class Mode1TextCache {
-    #bmp = null;
-    #key = '';
+    #bmp       = null;
+    #rawBmp    = null;
+    #key       = '';
+    #failedKey = '';
 
     invalidate() {
+        if (this.#rawBmp) {
+            try { this.#rawBmp.Dispose(); } catch {}
+            this.#rawBmp = null;
+        }
         if (this.#bmp) {
             try { this.#bmp.Dispose(); } catch {}
             this.#bmp = null;
         }
         this.#key = '';
+        this.#failedKey = '';
     }
 
     render(w, h, lo, config, themeColor, isPlaying, scaleFn) {
-        const key = `${w}|${h}|${lo.truncatedTitle}|${lo.truncatedAlbum}|${lo.m1TitleSize}|${lo.m1AlbumSize}|${lo.m1TechSize}|${lo.contentPad}|${lo.bottomPad}|${config.m1TitleOffX}|${config.m1TitleOffY}|${config.m1CodecOffX}|${config.m1CodecOffY}|${themeColor}|${config.opClock}|${config.opTech}|${isPlaying ? 1 : 0}|${config.showM1Title}|${config.showM1Album}|${config.showM1Codec}|${config.showM1Tech}|${config.useThemeColorForTech}|${config.crtMode ? 1 : 0}|${config.crtGlow ? 1 : 0}|${config.crtGlowLevel ?? 35}|${config.crtPhosphor}`;
+        const key = `${w}|${h}|${lo.padL}|${lo.padT}|${lo.dw}|${lo.dh}|${lo.iconW}|${config.textRowFontName}|${config.codecFontName}|${lo.truncatedTitle}|${lo.truncatedAlbum}|${lo.m1TitleSize}|${lo.m1AlbumSize}|${lo.m1TechSize}|${lo.contentPad}|${lo.bottomPad}|${config.m1TitleOffX}|${config.m1TitleOffY}|${config.m1CodecOffX}|${config.m1CodecOffY}|${themeColor}|${config.opClock}|${config.opTech}|${isPlaying ? 1 : 0}|${config.showM1Title}|${config.showM1Album}|${config.showM1Codec}|${config.showM1Tech}|${config.useThemeColorForTech}|${config.crtMode ? 1 : 0}|${config.crtGlow ? 1 : 0}|${config.crtGlowLevel ?? 35}|${config.crtPhosphor}`;
         if (key === this.#key && this.#bmp) return this.#bmp;
+        if (key === this.#failedKey) return null;
 
         this.invalidate();
         this.#key = key;
@@ -955,7 +1023,7 @@ class Mode1TextCache {
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create Mode1 text cache');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create Mode1 text cache');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain Mode1 graphics');
@@ -1011,14 +1079,30 @@ class Mode1TextCache {
 
         if (!failed && bmp) {
             this.#bmp = bmp;
+            this.#failedKey = '';
             bmp = null;
+            if (typeof this.#bmp.CreateRawBitmap === 'function') {
+                try { this.#rawBmp = this.#bmp.CreateRawBitmap(); } catch { this.#rawBmp = null; }
+            }
             return this.#bmp;
         }
 
+        this.#failedKey = key;
         if (bmp) {
             try { bmp.Dispose(); } catch {}
         }
         return null;
+    }
+
+    draw(gr, w, h) {
+        if (!this.#bmp || w <= 0 || h <= 0) return;
+        try {
+            if (this.#rawBmp && typeof gr.GdiAlphaBlend === 'function') {
+                gr.GdiAlphaBlend(this.#rawBmp, 0, 0, w, h, 0, 0, w, h, 255);
+            } else {
+                gr.DrawImage(this.#bmp, 0, 0, w, h, 0, 0, this.#bmp.Width, this.#bmp.Height);
+            }
+        } catch {}
     }
 
     dispose() {
@@ -1040,6 +1124,9 @@ class LcdBackplateEngine {
     #staticDirty   = true;
     #overlayDirty  = true;
     #frameDirty    = true;
+    #staticFailed  = false;
+    #overlayFailed = false;
+    #frameFailed   = false;
     #cachedW       = 0;
     #cachedH       = 0;
 
@@ -1051,22 +1138,38 @@ class LcdBackplateEngine {
     }
 
     invalidate() {
-        this.#staticDirty  = true;
-        this.#overlayDirty = true;
-        this.#frameDirty   = true;
+        this.#staticDirty   = true;
+        this.#overlayDirty  = true;
+        this.#frameDirty    = true;
+        this.#staticFailed  = false;
+        this.#overlayFailed = false;
+        this.#frameFailed   = false;
     }
 
     invalidateOverlay() {
-        this.#overlayDirty = true;
-        this.#frameDirty   = true;
+        this.#overlayDirty  = true;
+        this.#frameDirty    = true;
+        this.#overlayFailed = false;
+        this.#frameFailed   = false;
         this.#overlayRawBmp = LcdBackplateEngine.#disposeBmp(this.#overlayRawBmp);
         this.#overlayBmp    = LcdBackplateEngine.#disposeBmp(this.#overlayBmp);
         this.#frameRawBmp   = LcdBackplateEngine.#disposeBmp(this.#frameRawBmp);
         this.#frameBmp      = LcdBackplateEngine.#disposeBmp(this.#frameBmp);
     }
 
+    invalidateFrame() {
+        this.#frameDirty  = true;
+        this.#frameFailed = false;
+        this.#frameRawBmp = LcdBackplateEngine.#disposeBmp(this.#frameRawBmp);
+        this.#frameBmp    = LcdBackplateEngine.#disposeBmp(this.#frameBmp);
+    }
+
     needsOverlayRebuild(w, h) {
-        return this.#overlayDirty || this.#frameDirty || this.#cachedW !== w || this.#cachedH !== h;
+        return (!this.#overlayFailed && (this.#overlayDirty || this.#cachedW !== w || this.#cachedH !== h));
+    }
+
+    needsFrameRebuild(w, h) {
+        return (!this.#frameFailed && (this.#frameDirty || this.#cachedW !== w || this.#cachedH !== h));
     }
 
     renderStatic(w, h, bgColor, opBG) {
@@ -1075,13 +1178,15 @@ class LcdBackplateEngine {
             this.#staticRawBmp = LcdBackplateEngine.#disposeBmp(this.#staticRawBmp);
             this.#staticBmp    = LcdBackplateEngine.#disposeBmp(this.#staticBmp);
             this.#staticDirty  = false;
+            this.#staticFailed = false;
             return false;
         }
+        if (this.#staticFailed) return false;
 
         let bmp = null, g = null, failed = false, rendered = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create backplate bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create backplate bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain backplate graphics');
@@ -1104,8 +1209,11 @@ class LcdBackplateEngine {
             if (typeof this.#staticBmp.CreateRawBitmap === 'function') {
                 try { this.#staticRawBmp = this.#staticBmp.CreateRawBitmap(); } catch { this.#staticRawBmp = null; }
             }
-            this.#staticDirty = false;
+            this.#staticDirty  = false;
+            this.#staticFailed = false;
             rendered = true;
+        } else {
+            this.#staticFailed = true;
         }
 
         if (bmp) {
@@ -1114,8 +1222,12 @@ class LcdBackplateEngine {
         return rendered;
     }
 
-    drawStatic(gr, w, h) {
-        if (!this.#staticBmp || w <= 0 || h <= 0) return;
+    drawStatic(gr, w, h, fallbackBg = 0xFF000000) {
+        if (w <= 0 || h <= 0) return;
+        if (!this.#staticBmp) {
+            gr.FillSolidRect(0, 0, w, h, fallbackBg);
+            return;
+        }
         try {
             if (!window.IsTransparent && this.#staticOpaque && this.#staticRawBmp && typeof gr.GdiDrawBitmap === 'function') {
                 gr.GdiDrawBitmap(this.#staticRawBmp, 0, 0, w, h, 0, 0, w, h);
@@ -1139,13 +1251,15 @@ class LcdBackplateEngine {
             this.#overlayRawBmp = LcdBackplateEngine.#disposeBmp(this.#overlayRawBmp);
             this.#overlayBmp    = LcdBackplateEngine.#disposeBmp(this.#overlayBmp);
             this.#overlayDirty  = false;
+            this.#overlayFailed = false;
             return;
         }
+        if (this.#overlayFailed) return;
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create overlay bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create overlay bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain overlay graphics');
@@ -1171,7 +1285,7 @@ class LcdBackplateEngine {
                     let reflStrip = null, rg = null, stripFailed = false;
                     try {
                         reflStrip = gdi.CreateImage(8, reflH);
-                        if (!reflStrip) throw new Error('Unable to create reflection strip');
+                        if (!reflStrip || reflStrip.Width <= 0 || reflStrip.Height <= 0) throw new Error('Unable to create reflection strip');
 
                         rg = reflStrip.GetGraphics();
                         if (!rg) throw new Error('Unable to obtain reflection graphics');
@@ -1193,8 +1307,11 @@ class LcdBackplateEngine {
                     try {
                         if (!stripFailed && reflStrip) {
                             g.SetInterpolationMode(3);
-                            g.DrawImage(reflStrip, 0, 0, w, reflH, 2, 0, 4, reflH);
-                            g.SetInterpolationMode(0);
+                            try {
+                                g.DrawImage(reflStrip, 0, 0, w, reflH, 2, 0, 4, reflH);
+                            } finally {
+                                try { g.SetInterpolationMode(0); } catch {}
+                            }
                         }
                     } finally {
                         if (reflStrip) {
@@ -1222,7 +1339,10 @@ class LcdBackplateEngine {
             if (typeof this.#overlayBmp.CreateRawBitmap === 'function') {
                 try { this.#overlayRawBmp = this.#overlayBmp.CreateRawBitmap(); } catch { this.#overlayRawBmp = null; }
             }
-            this.#overlayDirty = false;
+            this.#overlayDirty  = false;
+            this.#overlayFailed = false;
+        } else {
+            this.#overlayFailed = true;
         }
 
         if (bmp) {
@@ -1248,13 +1368,15 @@ class LcdBackplateEngine {
             this.#frameRawBmp = LcdBackplateEngine.#disposeBmp(this.#frameRawBmp);
             this.#frameBmp    = LcdBackplateEngine.#disposeBmp(this.#frameBmp);
             this.#frameDirty  = false;
+            this.#frameFailed = false;
             return;
         }
+        if (this.#frameFailed) return;
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create frame bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create frame bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain frame graphics');
@@ -1272,6 +1394,8 @@ class LcdBackplateEngine {
                     g.DrawImage(bezelBmp, 0, 0, w, h, 0, 0, bezelBmp.Width, bezelBmp.Height);
                 } catch {
                     failed = true;
+                } finally {
+                    try { g.SetInterpolationMode(0); } catch {}
                 }
             }
         } catch {
@@ -1291,7 +1415,10 @@ class LcdBackplateEngine {
             if (typeof this.#frameBmp.CreateRawBitmap === 'function') {
                 try { this.#frameRawBmp = this.#frameBmp.CreateRawBitmap(); } catch { this.#frameRawBmp = null; }
             }
-            this.#frameDirty = false;
+            this.#frameDirty  = false;
+            this.#frameFailed = false;
+        } else {
+            this.#frameFailed = true;
         }
 
         if (bmp) {
@@ -1324,6 +1451,7 @@ class LcdBackplateEngine {
     get staticBmp()      { return this.#staticBmp; }
     get overlayBmp()     { return this.#overlayBmp; }
     get isStaticDirty()  { return this.#staticDirty; }
+    get isStaticFailed() { return this.#staticFailed; }
     get isOverlayDirty() { return this.#overlayDirty; }
 
     dispose() {
@@ -1336,6 +1464,9 @@ class LcdBackplateEngine {
         this.#staticDirty   = true;
         this.#overlayDirty  = true;
         this.#frameDirty    = true;
+        this.#staticFailed  = false;
+        this.#overlayFailed = false;
+        this.#frameFailed   = false;
         this.#cachedW = 0;
         this.#cachedH = 0;
     }
@@ -1360,6 +1491,7 @@ class CrtOverlayEngine {
     #crtLayerBmp = null;
     #crtRawBmp   = null;
     #key         = '';
+    #failedKey   = '';
 
     static getPhosphor(config) {
         if (!config?.crtMode) return null;
@@ -1493,6 +1625,7 @@ class CrtOverlayEngine {
     }
 
     invalidate() {
+        this.#failedKey = '';
         this.#disposeLayer();
     }
 
@@ -1506,6 +1639,7 @@ class CrtOverlayEngine {
 
     rebuildLayer(w, h, config) {
         if (!config?.crtMode || w <= 0 || h <= 0) {
+            this.#failedKey = '';
             this.#disposeLayer();
             return;
         }
@@ -1526,6 +1660,7 @@ class CrtOverlayEngine {
 
         const key = `${w}|${h}|${dpi}|${phosphor}|${scanOn ? 1 : 0}|${scanLvl}|${maskType}|${bezelType}|${bezelSize}|${curvPct}|${vigLvl}|${glareOn ? 1 : 0}|${glowPct}`;
         if ((this.#crtRawBmp || this.#crtLayerBmp) && this.#key === key) return;
+        if (this.#failedKey === key) return;
 
         this.#disposeLayer();
 
@@ -1545,7 +1680,7 @@ class CrtOverlayEngine {
         let failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create CRT layer');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create CRT layer');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain CRT graphics');
@@ -1555,8 +1690,8 @@ class CrtOverlayEngine {
                 const colW      = Math.max(1, Math.round(dpi));
                 const triadW    = colW * 3;
                 const scanPitch = Math.max(3, Math.round([3, 4, 5][scanLvl] * dpi));
-                const tileW     = triadW * 16;
-                const tileH     = scanPitch * 24;
+                const tileW     = triadW * 48;
+                const tileH     = scanPitch * 40;
 
                 const scanAlpha = [48, 88, 136][scanLvl];
                 const maskAlpha = maskType === 3 ? 0 : ([14, 22, 30][scanLvl]);
@@ -1581,7 +1716,7 @@ class CrtOverlayEngine {
 
                 if (maskAlpha > 0 || (scanOn && scanBow <= 0)) {
                     tile = gdi.CreateImage(tileW, tileH);
-                    if (!tile) throw new Error('Unable to create CRT tile');
+                    if (!tile || tile.Width <= 0 || tile.Height <= 0) throw new Error('Unable to create CRT tile');
                     const tg = tile.GetGraphics();
                     if (!tg) throw new Error('Unable to obtain CRT tile graphics');
                     try {
@@ -1651,7 +1786,7 @@ class CrtOverlayEngine {
                 if (scanOn && scanBow > 0 && screenW > 4 && screenH > 4) {
                     const stripW = 8;
                     scanStrip = gdi.CreateImage(stripW, screenH);
-                    if (!scanStrip) throw new Error('Unable to create CRT scan strip');
+                    if (!scanStrip || scanStrip.Width <= 0 || scanStrip.Height <= 0) throw new Error('Unable to create CRT scan strip');
                     const sg = scanStrip.GetGraphics();
                     if (!sg) throw new Error('Unable to obtain CRT scan strip graphics');
                     try {
@@ -1683,7 +1818,7 @@ class CrtOverlayEngine {
                     const aInner = Math.round((isMono ? 22 : 12) * glowNorm);
                     if (aOuter > 0 || aInner > 0) {
                         bloom = gdi.CreateImage(bw, bh);
-                        if (!bloom) throw new Error('Unable to create CRT bloom');
+                        if (!bloom || bloom.Width <= 0 || bloom.Height <= 0) throw new Error('Unable to create CRT bloom');
                         const bg = bloom.GetGraphics();
                         if (!bg) throw new Error('Unable to obtain CRT bloom graphics');
                         try {
@@ -1714,7 +1849,7 @@ class CrtOverlayEngine {
                     const [padX, padY, vRad, blurR, vigAlpha] = vigPresets[vigLvl];
 
                     vig = gdi.CreateImage(vw, vh);
-                    if (!vig) throw new Error('Unable to create CRT vignette');
+                    if (!vig || vig.Width <= 0 || vig.Height <= 0) throw new Error('Unable to create CRT vignette');
                     const vg = vig.GetGraphics();
                     if (!vg) throw new Error('Unable to obtain CRT vignette graphics');
                     try {
@@ -1724,7 +1859,7 @@ class CrtOverlayEngine {
                     }
 
                     vigMask = gdi.CreateImage(vw, vh);
-                    if (!vigMask) throw new Error('Unable to create CRT vignette mask');
+                    if (!vigMask || vigMask.Width <= 0 || vigMask.Height <= 0) throw new Error('Unable to create CRT vignette mask');
                     const vmg = vigMask.GetGraphics();
                     if (!vmg) throw new Error('Unable to obtain CRT vignette mask graphics');
                     try {
@@ -1798,7 +1933,10 @@ class CrtOverlayEngine {
 
                     frameBmp = gdi.CreateImage(w, h);
                     maskBmp  = gdi.CreateImage(w, h);
-                    if (!frameBmp || !maskBmp) throw new Error('Unable to create CRT bezel buffers');
+                    if (!frameBmp || frameBmp.Width <= 0 || frameBmp.Height <= 0 ||
+                        !maskBmp  || maskBmp.Width  <= 0 || maskBmp.Height  <= 0) {
+                        throw new Error('Unable to create CRT bezel buffers');
+                    }
 
                     const fg = frameBmp.GetGraphics();
                     if (!fg) throw new Error('Unable to obtain CRT bezel graphics');
@@ -1857,10 +1995,10 @@ class CrtOverlayEngine {
                     }
                     g.SetSmoothingMode(0);
                 }
-
-                g.SetInterpolationMode(0);
             } finally {
                 if (g && bmp) {
+                    try { g.SetInterpolationMode(0); } catch {}
+                    try { g.SetSmoothingMode(0); } catch {}
                     try {
                         bmp.ReleaseGraphics(g);
                     } catch {
@@ -1872,6 +2010,7 @@ class CrtOverlayEngine {
 
             if (failed) {
                 this.#disposeLayer();
+                this.#failedKey = key;
                 return;
             }
 
@@ -1881,8 +2020,10 @@ class CrtOverlayEngine {
                 try { this.#crtRawBmp = this.#crtLayerBmp.CreateRawBitmap(); } catch {}
             }
             this.#key = key;
+            this.#failedKey = '';
         } catch {
             this.#disposeLayer();
+            this.#failedKey = key;
         } finally {
             if (bmp       && typeof bmp.Dispose       === 'function') { try { bmp.Dispose();       } catch {} }
             if (tile      && typeof tile.Dispose      === 'function') { try { tile.Dispose();      } catch {} }
@@ -1916,6 +2057,7 @@ class CrtOverlayEngine {
     }
 
     dispose() {
+        this.#failedKey = '';
         this.#disposeLayer();
     }
 }
@@ -1929,7 +2071,7 @@ class ProceduralBezelEngine {
         '19" Studio Rackmount',
         'CNC Aluminum',
         'Smoked Glass Slab',
-        'Cyber Chamfer (45°)',
+        'Cyber Chamfer (45\u00B0)',
         'Carbon Fibre',
         'OLED Hairline',
         'Broadcast Monitor (PVM)',
@@ -1968,10 +2110,12 @@ class ProceduralBezelEngine {
         { name: 'Pure White',     color: GdiUtils.RGB(245, 248, 255) }
     ];
 
-    #layerBmp = null;
-    #rawBmp   = null;
-    #texTiles = new Map();
-    #key      = '';
+    #layerBmp  = null;
+    #rawBmp    = null;
+    #texTiles  = new Map();
+    #texFailed = new Set();
+    #key       = '';
+    #failedKey = '';
 
     static getInsets(config) {
         const mode = GdiUtils.clamp(config?.procBezelMode | 0, 0, ProceduralBezelEngine.PRESET_NAMES.length - 1);
@@ -2008,6 +2152,7 @@ class ProceduralBezelEngine {
     #getTextureTile(kind, param = 0) {
         const key = `${kind}|${param}`;
         if (this.#texTiles.has(key)) return this.#texTiles.get(key);
+        if (this.#texFailed.has(key)) return null;
 
         let img = null;
         let g = null;
@@ -2016,14 +2161,19 @@ class ProceduralBezelEngine {
         try {
             if (kind === 'carbon') {
                 const c = Math.max(3, param | 0);
-                const n = c * 2;
+                const cell = c * 2;
+                const n = Math.max(cell, Math.floor(64 / cell) * cell);
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create carbon tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain carbon graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 for (let y = 0; y < n; y++) {
+                    const cy = y % cell;
                     for (let x = 0; x < n; x++) {
-                        const warp = ((x < c) === (y < c));
-                        const u = warp ? (x % c) : (y % c);
+                        const cx = x % cell;
+                        const warp = ((cx < c) === (cy < c));
+                        const u = (warp ? cx : cy) % c;
                         const v = Math.sin(((u + 0.5) / c) * Math.PI);
                         const hi = Math.round(v * 38), lo = Math.round((1 - v) * 65);
                         if (lo > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.RGBA(0, 0, 0, lo));
@@ -2033,7 +2183,9 @@ class ProceduralBezelEngine {
             } else if (kind === 'brushed' || kind === 'brushedWarm') {
                 const n = 64;
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create brushed tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain brushed graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 let seed = kind === 'brushedWarm' ? 1895 : 1974;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -2047,7 +2199,9 @@ class ProceduralBezelEngine {
                 const stepP = Math.max(2, param | 0);
                 const n = Math.max(48, Math.floor(64 / stepP) * stepP);
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create stipple tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain stipple graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 let seed = kind === 'stipple' ? 2026 : 1889;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -2065,7 +2219,9 @@ class ProceduralBezelEngine {
             } else if (kind === 'frost') {
                 const n = 64;
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create frost tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain frost graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 const col = GdiUtils.RGBA(255, 255, 255, 9);
                 for (let fy = 0; fy < n; fy += 2) {
@@ -2099,7 +2255,7 @@ class ProceduralBezelEngine {
         if (img) {
             try { img.Dispose(); } catch {}
         }
-
+        this.#texFailed.add(key);
         return null;
     }
 
@@ -2234,6 +2390,7 @@ class ProceduralBezelEngine {
         if (this.#rawBmp)   { try { this.#rawBmp.Dispose(); }   catch {} this.#rawBmp = null; }
         if (this.#layerBmp) { try { this.#layerBmp.Dispose(); } catch {} this.#layerBmp = null; }
         this.#key = '';
+        this.#failedKey = '';
     }
 
     rebuild(w, h, config, resolvedAccent = null) {
@@ -2251,6 +2408,7 @@ class ProceduralBezelEngine {
         const key        = `${w}|${h}|${dpi}|${mode}|${sizeCfg}|${frameCol ?? 'native'}|${accentCol}|${uniform ? 1 : 0}`;
 
         if ((this.#rawBmp || this.#layerBmp) && this.#key === key) return;
+        if (this.#failedKey === key) return;
 
         this.invalidate();
 
@@ -2280,16 +2438,16 @@ class ProceduralBezelEngine {
 
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create bezel layer');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create bezel layer');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain bezel graphics');
 
             frameBmp = gdi.CreateImage(w, h);
-            if (!frameBmp) throw new Error('Unable to create bezel frame buffer');
+            if (!frameBmp || frameBmp.Width <= 0 || frameBmp.Height <= 0) throw new Error('Unable to create bezel frame buffer');
 
             maskBmp = gdi.CreateImage(w, h);
-            if (!maskBmp) throw new Error('Unable to create bezel mask buffer');
+            if (!maskBmp || maskBmp.Width <= 0 || maskBmp.Height <= 0) throw new Error('Unable to create bezel mask buffer');
 
             let fg = frameBmp.GetGraphics();
             let mg = maskBmp.GetGraphics();
@@ -2789,13 +2947,12 @@ class ProceduralBezelEngine {
                     }
                 }
             }
-
-            g.SetSmoothingMode(0);
-            g.SetInterpolationMode(0);
         } catch {
             failed = true;
         } finally {
             if (g && bmp) {
+                try { g.SetSmoothingMode(0); } catch {}
+                try { g.SetInterpolationMode(0); } catch {}
                 try { bmp.ReleaseGraphics(g); } catch { failed = true; }
             }
             g = null;
@@ -2819,8 +2976,10 @@ class ProceduralBezelEngine {
             }
 
             this.#key = key;
+            this.#failedKey = '';
         } else {
             this.invalidate();
+            this.#failedKey = key;
         }
 
         if (bmp) {
@@ -2854,6 +3013,7 @@ class ProceduralBezelEngine {
             if (tile && typeof tile.Dispose === 'function') { try { tile.Dispose(); } catch {} }
         }
         this.#texTiles.clear();
+        this.#texFailed.clear();
     }
 }
 
@@ -2914,10 +3074,12 @@ class LcdTimerController {
     static BEZEL_EXTS = ['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp'];
     static DEFAULTS = SettingsSchema.defaults();
 
-    #lifecycle = LcdTimerController.LIFECYCLE.BOOT;
-    #dpiScale  = GdiUtils.dpiScale;
+    #lifecycle  = LcdTimerController.LIFECYCLE.BOOT;
+    #dpiScale   = GdiUtils.dpiScale;
     #dirtyFlags = LcdTimerController.DIRTY.ALL;
     #wasHidden  = false;
+    #lastSizeW  = 0;
+    #lastSizeH  = 0;
 
     #fonts        = new FontRegistry(200);
     #backplate    = new LcdBackplateEngine();
@@ -2989,28 +3151,30 @@ class LcdTimerController {
 
     init() {
         this.#lifecycle = LcdTimerController.LIFECYCLE.INIT;
-        this.loadBezel();
+        this.loadBezel(false);
         this.updateInfo();
         this.#lifecycle = LcdTimerController.LIFECYCLE.LIVE;
 
         this.#initTimer = window.SetTimeout(() => {
             this.#initTimer = null;
-            if (this.#lifecycle === LcdTimerController.LIFECYCLE.SHUTDOWN) return;
+            if (!this.isLive()) return;
             if (fb.IsPlaying || fb.IsPaused) {
                 this.startTimers();
                 this.refreshClock(true, false);
             }
-            window.Repaint();
+            this.requestRepaint();
         }, 0);
 
-        window.Repaint();
+        this.requestRepaint();
     }
 
     requestRepaint() {
-        if (this.#repaintTimer || this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE || !window.IsVisible) return;
+        if (this.#repaintTimer || this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE ||
+            !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
         this.#repaintTimer = window.SetTimeout(() => {
             this.#repaintTimer = null;
-            if (this.#lifecycle === LcdTimerController.LIFECYCLE.LIVE && window.IsVisible) {
+            if (this.#lifecycle === LcdTimerController.LIFECYCLE.LIVE &&
+                window.IsVisible && window.Width > 0 && window.Height > 0) {
                 window.Repaint();
             }
         }, 0);
@@ -3083,9 +3247,9 @@ class LcdTimerController {
         this.#bezelNotifyTimeout = window.SetTimeout(() => {
             this.#bezelNotifyText = '';
             this.#bezelNotifyTimeout = null;
-            if (window.IsVisible) window.Repaint();
+            if (this.isLive()) this.requestRepaint();
         }, 1500);
-        if (window.IsVisible) window.Repaint();
+        this.requestRepaint();
     }
 
     #resolveProcBezelAccent() {
@@ -3096,14 +3260,15 @@ class LcdTimerController {
     }
 
     resolveBezelPath(name) {
+        if (typeof name !== 'string' || !name) return null;
         const folder = this.resolveProfileFolder(this.config.bezelFolder);
-        if (!folder || !name) return null;
+        if (!folder) return null;
         const cachedList = this.getBezelImages(false);
         const lower = name.toLowerCase();
 
         for (let i = 0; i < cachedList.length; i++) {
             const fullPath = cachedList[i];
-            const fileName = fullPath.substring(fullPath.lastIndexOf('\\') + 1);
+            const fileName = GdiUtils.basename(fullPath);
             const baseName = this.#stripBezelExt(fileName);
             if (fileName.toLowerCase() === lower || baseName.toLowerCase() === lower) {
                 return fullPath;
@@ -3121,15 +3286,14 @@ class LcdTimerController {
         return null;
     }
 
-    loadBezel() {
+    loadBezel(showMissingToast = false) {
         if (this.#bezelBmp) {
             try { this.#bezelBmp.Dispose(); } catch {}
             this.#bezelBmp = null;
         }
 
         if (!this.config.bezelEnabled || !this.config.bezelFile) {
-            this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-            this.#backplate.invalidateOverlay();
+            this.#backplate.invalidateFrame();
             return;
         }
 
@@ -3147,14 +3311,10 @@ class LcdTimerController {
             }
         }
 
-        if (!this.#bezelBmp) {
-            this.config.bezelEnabled = false;
-            this.config.bezelFile = '';
-            this.requestSave();
+        this.#backplate.invalidateFrame();
+        if (!this.#bezelBmp && showMissingToast) {
+            this.#showToast(`Bezel not found: ${this.config.bezelFile}`);
         }
-
-        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-        this.#backplate.invalidateOverlay();
     }
 
     getBezelImages(forceReload = false) {
@@ -3168,8 +3328,9 @@ class LcdTimerController {
             return this.#cachedBezelImages;
         }
         this.#cachedBezelFolder = cleanFolder;
+        const sep = cleanFolder.endsWith('\\') ? '' : '\\';
         try {
-            const all = utils.Glob(`${cleanFolder}\\*.*`);
+            const all = utils.Glob(`${cleanFolder}${sep}*.*`);
             if (!Array.isArray(all)) {
                 this.#cachedBezelImages = [];
                 return this.#cachedBezelImages;
@@ -3189,10 +3350,7 @@ class LcdTimerController {
     }
 
     listBezelNames(forceReload = false) {
-        return this.getBezelImages(forceReload).map(p => {
-            const name = p.substring(p.lastIndexOf('\\') + 1);
-            return this.#stripBezelExt(name);
-        });
+        return this.getBezelImages(forceReload).map(p => this.#stripBezelExt(GdiUtils.basename(p)));
     }
 
     cycleBezel(direction) {
@@ -3222,7 +3380,7 @@ class LcdTimerController {
             this.config.bezelFile = chosen;
         }
 
-        this.loadBezel();
+        this.loadBezel(true);
         this.requestSave();
         this.#showToast(`Bezel: ${chosen}`);
     }
@@ -3260,36 +3418,58 @@ class LcdTimerController {
     toggleCrtMode() {
         this.config.crtMode = !this.config.crtMode;
         this.requestSave();
-        this.applyCrtChange();
+        this.applyCrtChange({
+            layoutChanged:  (this.config.crtBezel | 0) >= 2,
+            paletteChanged: (this.config.crtPhosphor | 0) > 0,
+            glowChanged:    Boolean(this.config.crtGlow),
+            repaint:        false
+        });
         this.#showToast(`CRT Mode: ${this.config.crtMode ? 'ON' : 'OFF'}`);
     }
 
-    applyCrtChange() {
+    applyCrtChange({ layoutChanged = false, paletteChanged = false, glowChanged = false, repaint = true } = {}) {
         this.#crtEngine.invalidate();
-        this.#procBezel.invalidate();
-        this.#backplate.invalidate();
-        this.#digitSprites.invalidate();
-        this.#mode1Cache.invalidate();
-        this.#dirtyFlags = LcdTimerController.DIRTY.ALL;
-        window.Repaint();
+        this.#backplate.invalidateOverlay();
+        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
+
+        if (paletteChanged) {
+            this.#backplate.invalidate();
+            this.#digitSprites.invalidate();
+            this.#mode1Cache.invalidate();
+            if (this.config.procBezelAccentSync) this.#procBezel.invalidate();
+            this.#dirtyFlags |= (LcdTimerController.DIRTY.BACKPLATE | LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.MODE1);
+        } else if (glowChanged) {
+            this.#digitSprites.invalidate();
+            this.#mode1Cache.invalidate();
+            this.#dirtyFlags |= (LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.MODE1);
+        }
+
+        if (layoutChanged) {
+            this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+            this.#mode1Cache.invalidate();
+        }
+
+        if (repaint) this.requestRepaint();
     }
 
     setThemeByName(name, broadcast = false) {
         if (!name || typeof name !== 'string') return;
         const idx = LcdTimerController.THEMES.findIndex(t => t.name.toLowerCase() === name.toLowerCase());
-        if (idx !== -1) {
-            const changed = (idx !== this.config.themeIdx);
+        if (idx === -1) return;
+
+        const changed = (idx !== this.config.themeIdx);
+        if (changed) {
             this.config.themeIdx = idx;
             this.#dirtyFlags = LcdTimerController.DIRTY.ALL;
             this.#backplate.invalidate();
             this.#digitSprites.invalidate();
             this.#mode1Cache.invalidate();
             if (this.config.procBezelAccentSync) this.#procBezel.invalidate();
-            if (changed) this.saveAll();
-            window.Repaint();
-            if (broadcast && this.config.syncTheme) {
-                try { window.NotifyOthers('LcdThemeSync', LcdTimerController.THEMES[idx].name); } catch {}
-            }
+            this.saveAll();
+            this.requestRepaint();
+        }
+        if (broadcast && this.config.syncTheme) {
+            try { window.NotifyOthers('LcdThemeSync', LcdTimerController.THEMES[idx].name); } catch {}
         }
     }
 
@@ -3387,7 +3567,7 @@ class LcdTimerController {
             lo.bottomY   = lo.dh - lo.bottomH - bottomPad;
 
             lo.codecW = (this.#trackInfo.codec && lo.codecFont) 
-                ? gr.MeasureString(this.#trackInfo.codec, lo.codecFont, 0, 0, 9999, 9999).Width 
+                ? GdiUtils.measureTextWidth(gr, this.#trackInfo.codec, lo.codecFont, 0) 
                 : 0;
 
             const theme = this.getActiveColors();
@@ -3410,7 +3590,7 @@ class LcdTimerController {
                 { text: this.#trackInfo.bits,       baseCol: LcdTimerController.COLORS.TN_GREEN },
                 { text: this.#trackInfo.channels,   baseCol: LcdTimerController.COLORS.TN_ORANGE }
             ].filter(p => p.text).map(p => ({
-                text: p.text, baseCol: p.baseCol, w: gr.MeasureString(p.text, lo.techFont, 0, 0, 9999, 9999).Width
+                text: p.text, baseCol: p.baseCol, w: GdiUtils.measureTextWidth(gr, p.text, lo.techFont, 0)
             })) : [];
 
         } else {
@@ -3480,7 +3660,7 @@ class LcdTimerController {
             lo.m1TechParts = [];
             if (lo.m1TechFont) {
                 if (this.config.showM1Codec && this.#trackInfo.codec) {
-                    lo.m1TechParts.push({ text: this.#trackInfo.codec, baseCol: LcdTimerController.COLORS.TN_PINK, w: gr.MeasureString(this.#trackInfo.codec, lo.m1TechFont, 0, 0, 9999, 9999).Width });
+                    lo.m1TechParts.push({ text: this.#trackInfo.codec, baseCol: LcdTimerController.COLORS.TN_PINK, w: GdiUtils.measureTextWidth(gr, this.#trackInfo.codec, lo.m1TechFont, 0) });
                 }
                 if (this.config.showM1Tech) {
                     [
@@ -3489,7 +3669,7 @@ class LcdTimerController {
                         { text: this.#trackInfo.bits,       baseCol: LcdTimerController.COLORS.TN_GREEN },
                         { text: this.#trackInfo.channels,   baseCol: LcdTimerController.COLORS.TN_ORANGE }
                     ].filter(p => p.text).forEach(p => {
-                        lo.m1TechParts.push({ text: p.text, baseCol: p.baseCol, w: gr.MeasureString(p.text, lo.m1TechFont, 0, 0, 9999, 9999).Width });
+                        lo.m1TechParts.push({ text: p.text, baseCol: p.baseCol, w: GdiUtils.measureTextWidth(gr, p.text, lo.m1TechFont, 0) });
                     });
                 }
             }
@@ -3533,16 +3713,8 @@ class LcdTimerController {
             if (this.config.procBezelMode > 0) {
                 this.#procBezel.draw(gr, b, b, Math.max(10, w - b * 2), Math.max(10, h - b * 2), this.config, this.#resolveProcBezelAccent());
             }
-            if (this.#backplate.needsOverlayRebuild(w, h) || (this.#dirtyFlags & LcdTimerController.DIRTY.OVERLAY)) {
-                const crtScanActive = Boolean(this.config.crtMode && this.config.crtScanlines !== false);
-                const overlayCfg = this.config.crtMode
-                    ? { ...this.config, showScanlines: this.config.showScanlines && !crtScanActive, showPhosphor: false }
-                    : this.config;
-                this.#backplate.renderOverlay(w, h, overlayCfg, theme.lcd, this.#dpiScale);
+            if (this.#backplate.needsFrameRebuild(w, h)) {
                 this.#backplate.renderFrame(w, h, this.config, this.getBorderColor(), this.#bezelBmp, this.#dpiScale);
-                if (!this.#backplate.needsOverlayRebuild(w, h)) {
-                    this.#dirtyFlags &= ~LcdTimerController.DIRTY.OVERLAY;
-                }
             }
             this.#backplate.drawFrame(gr, w, h);
             if (this.#opacityTarget) {
@@ -3556,14 +3728,15 @@ class LcdTimerController {
         }
 
         // 1. Backplate Static Composite Plate (fast GdiDrawBitmap / GdiAlphaBlend)
-        if (!this.#backplate.staticBmp || (this.#dirtyFlags & LcdTimerController.DIRTY.BACKPLATE) ||
-            this.#backplate.staticBmp.Width !== w || this.#backplate.staticBmp.Height !== h) {
+        if (!this.#backplate.isStaticFailed &&
+            (!this.#backplate.staticBmp || (this.#dirtyFlags & LcdTimerController.DIRTY.BACKPLATE) ||
+             this.#backplate.staticBmp.Width !== w || this.#backplate.staticBmp.Height !== h)) {
             const rendered = this.#backplate.renderStatic(w, h, theme.bg, this.config.opBG);
             if (rendered) {
                 this.#dirtyFlags &= ~LcdTimerController.DIRTY.BACKPLATE;
             }
         }
-        this.#backplate.drawStatic(gr, w, h);
+        this.#backplate.drawStatic(gr, w, h, theme.bg);
 
         if (this.#dirtyFlags & LcdTimerController.DIRTY.LAYOUT) {
             this.updateLayout(gr, w, h);
@@ -3614,7 +3787,7 @@ class LcdTimerController {
             const isPlaying = fb.IsPlaying || fb.IsPaused;
             const m1Bmp = this.#mode1Cache.render(w, h, lo, this.config, theme.lcd, isPlaying, s => this.scale(s));
             if (m1Bmp) {
-                gr.DrawImage(m1Bmp, 0, 0, w, h, 0, 0, m1Bmp.Width, m1Bmp.Height);
+                this.#mode1Cache.draw(gr, w, h);
             }
 
             if (isPlaying && this.config.playIconType > 0 && lo.iconFont && (!this.config.playIconBlink || this.#btnFlash || fb.IsPaused)) {
@@ -3638,10 +3811,10 @@ class LcdTimerController {
                 ? { ...this.config, showScanlines: this.config.showScanlines && !crtScanActive, showPhosphor: false }
                 : this.config;
             this.#backplate.renderOverlay(w, h, overlayCfg, theme.lcd, this.#dpiScale);
+            this.#dirtyFlags &= ~LcdTimerController.DIRTY.OVERLAY;
+        }
+        if (this.#backplate.needsFrameRebuild(w, h)) {
             this.#backplate.renderFrame(w, h, this.config, this.getBorderColor(), this.#bezelBmp, this.#dpiScale);
-            if (!this.#backplate.needsOverlayRebuild(w, h)) {
-                this.#dirtyFlags &= ~LcdTimerController.DIRTY.OVERLAY;
-            }
         }
         this.#backplate.drawOverlay(gr, w, h);
 
@@ -3664,8 +3837,8 @@ class LcdTimerController {
             this.#drawBezelToast(gr, w, h);
         }
     }
-	
-#getSliderMeta(key) {
+
+    #getSliderMeta(key) {
         switch (key) {
             case 'Clock':         return { label: 'Clock',           min: 0, max: 255, unit: '',   step: 5 };
             case 'Ghost':         return { label: 'Ghost',           min: 0, max: 255, unit: '',   step: 5 };
@@ -3692,45 +3865,79 @@ class LcdTimerController {
 
     #drawSliderHud(gr, w, h) {
         const meta = this.#getSliderMeta(this.#opacityTarget);
-        if (!meta) return;
-        const barW = Math.min(this.scale(220), Math.round(w * 0.6));
-        const barH = this.scale(6);
-        const bx = Math.floor((w - barW) / 2);
+        if (!meta || w <= 0 || h <= 0) return;
+
+        const padX = this.scale(8);
+        const pad4 = this.scale(4);
+        const maxBarW = Math.max(10, w - padX * 2);
+        const barW = Math.min(maxBarW, Math.min(this.scale(220), Math.max(this.scale(40), Math.round(w * 0.6))));
+        const barH = Math.max(3, this.scale(6));
+        const bx = Math.max(0, Math.floor((w - barW) / 2));
         const font = this.#fonts.get('Segoe UI', this.scale(12));
         const val = this.getOpacity(this.#opacityTarget);
         const label = `${meta.label}: ${val}${meta.unit}`;
-        const lSize = gr.MeasureString(label, font, 0, 0, 9999, 9999);
-        const by = Math.min(h - barH - this.scale(2), Math.max(Math.ceil(lSize.Height) + 4, h - this.scale(18)));
-        const ratio = meta.max > meta.min ? (val - meta.min) / (meta.max - meta.min) : 0;
+        const lH = font ? Math.max(12, Math.ceil(font.Height)) : this.scale(16);
+        const lW = font ? Math.min(maxBarW, GdiUtils.measureTextWidth(gr, label, font, barW) + 4) : barW;
+        const by = Math.max(0, Math.min(h - barH - this.scale(2), Math.max(lH + pad4, h - this.scale(18))));
+        const ratio = meta.max > meta.min ? GdiUtils.clamp((val - meta.min) / (meta.max - meta.min), 0, 1) : 0;
 
-        gr.FillSolidRect(bx - this.scale(8), by - Math.ceil(lSize.Height) - this.scale(4), barW + this.scale(16), Math.ceil(lSize.Height) + barH + this.scale(8), GdiUtils.RGBA(0, 0, 0, 185));
+        const pillW = Math.min(w, Math.max(barW, lW) + padX * 2);
+        const pillX = Math.max(0, Math.floor((w - pillW) / 2));
+        const pillY = Math.max(0, by - lH - pad4);
+        const pillH = Math.min(h - pillY, lH + barH + this.scale(8));
+
+        gr.FillSolidRect(pillX, pillY, pillW, pillH, GdiUtils.RGBA(0, 0, 0, 185));
         gr.FillSolidRect(bx, by, barW, barH, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 60));
         gr.FillSolidRect(bx, by, Math.floor(barW * ratio), barH, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 180));
-        gr.DrawString(label, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 220), (w - lSize.Width) / 2, by - lSize.Height - 2, lSize.Width + 4, lSize.Height);
+        if (font) {
+            gr.SetTextRenderingHint(4);
+            try {
+                gr.DrawString(label, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 220), Math.max(0, Math.floor((w - lW) / 2)), Math.max(0, by - lH - 2), lW, lH);
+            } finally {
+                try { gr.SetTextRenderingHint(0); } catch {}
+            }
+        }
     }
 
     #drawPositionHud(gr, w, h) {
+        if (w <= 0 || h <= 0) return;
         const msg = `Adjusting ${this.#positionAdjustMode} (Arrows/Wheel | Esc/Click exit)`;
         const font = this.#fonts.get('Segoe UI', this.scale(10));
-        const mSize = gr.MeasureString(msg, font, 0, 0, 9999, 9999);
-        const mx = (w - mSize.Width) / 2;
-        const my = h - this.scale(25);
-        gr.FillSolidRect(mx - 6, my - 2, mSize.Width + 12, mSize.Height + 4, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 200));
-        gr.DrawString(msg, font, GdiUtils.RGB(255, 255, 255), mx, my, mSize.Width + 4, mSize.Height);
+        if (!font) return;
+        const maxW = Math.max(10, w - this.scale(12));
+        const mW = Math.min(maxW, GdiUtils.measureTextWidth(gr, msg, font, maxW) + 4);
+        const mH = Math.min(h, Math.max(12, Math.ceil(font.Height)));
+        const mx = Math.max(0, Math.floor((w - mW) / 2));
+        const my = Math.max(0, h - Math.max(mH + 4, this.scale(25)));
+        const pillX = Math.max(0, mx - 6);
+        const pillW = Math.min(w - pillX, mW + 12);
+        gr.FillSolidRect(pillX, Math.max(0, my - 2), pillW, Math.min(h - Math.max(0, my - 2), mH + 4), GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 200));
+        gr.SetTextRenderingHint(4);
+        try {
+            gr.DrawString(msg, font, GdiUtils.RGB(255, 255, 255), mx, my, mW, mH);
+        } finally {
+            try { gr.SetTextRenderingHint(0); } catch {}
+        }
     }
 
     #drawBezelToast(gr, w, h) {
+        if (w <= 0 || h <= 0) return;
         const font = this.#fonts.get('Segoe UI Semibold', this.scale(11), 0);
         if (font) {
             const text = this.#bezelNotifyText;
-            const measuredW = Math.ceil(gr.MeasureString(text, font, 0, 0, 9999, 9999).Width);
-            const boxH = Math.max(20, this.scale(24));
-            const boxW = Math.min(w - this.scale(20), Math.max(this.scale(130), measuredW + this.scale(24)));
-            const bx = Math.floor((w - boxW) / 2);
-            const by = h - Math.max(22, this.scale(30));
+            const measuredW = GdiUtils.measureTextWidth(gr, text, font, this.scale(130));
+            const boxH = Math.min(h, Math.max(20, this.scale(24)));
+            const maxW = Math.max(10, w - this.scale(20));
+            const boxW = Math.min(maxW, Math.max(this.scale(130), measuredW + this.scale(24)));
+            const bx = Math.max(0, Math.floor((w - boxW) / 2));
+            const by = Math.max(0, h - Math.max(boxH, this.scale(30)));
             gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 190));
             gr.SetTextRenderingHint(4);
-            gr.DrawString(text, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
+            try {
+                gr.DrawString(text, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
+            } finally {
+                try { gr.SetTextRenderingHint(0); } catch {}
+            }
         }
     }
 
@@ -3840,7 +4047,7 @@ class LcdTimerController {
             if (tplChanged) {
                 window.Repaint();
             } else {
-                const padMargin = Math.max(40, Math.round(this.#layout.clockSize * 0.45));
+                const padMargin = Math.max(this.scale(40), Math.round(this.#layout.clockSize * 0.45));
                 const clockY = this.#layout.padT + (this.#layout.dh / 2) + this.config.vOffset - (this.#layout.clockSize / 2);
                 const clipY = Math.max(0, Math.round(clockY - padMargin));
                 const clipH = Math.min(window.Height - clipY, this.#layout.ghostH + (padMargin * 2) + Math.abs(this.config.vOffset));
@@ -3910,12 +4117,24 @@ class LcdTimerController {
 
     onSize() {
         if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE) return;
-        if (window.Width <= 0 || window.Height <= 0) {
+        const w = window.Width;
+        const h = window.Height;
+        if (w <= 0 || h <= 0) {
             this.#wasHidden = true;
+            if (this.#repaintTimer) {
+                window.ClearTimeout(this.#repaintTimer);
+                this.#repaintTimer = null;
+            }
             this.stopTimers();
             return;
         }
-        if (GdiUtils.refreshDpi()) {
+        const dpiChanged = GdiUtils.refreshDpi();
+        if (!dpiChanged && w === this.#lastSizeW && h === this.#lastSizeH) {
+            return;
+        }
+        this.#lastSizeW = w;
+        this.#lastSizeH = h;
+        if (dpiChanged) {
             this.#dpiScale = GdiUtils.dpiScale;
             window.MinWidth  = GdiUtils.scale(120);
             window.MinHeight = GdiUtils.scale(36);
@@ -3968,24 +4187,26 @@ class LcdTimerController {
     }
 
     setOpacity(key, val) {
+        if (!this.isLive()) return;
         const meta = this.#getSliderMeta(key);
         const clamped = GdiUtils.clamp(val, meta ? meta.min : 0, meta ? meta.max : 255);
         switch (key) {
             case 'Clock':      this.config.opClock = clamped; this.#digitSprites.invalidate(); this.#mode1Cache.invalidate(); break;
             case 'Ghost':      this.config.opGhost = clamped; this.#digitSprites.invalidate(); break;
             case 'Tech':       this.config.opTech = clamped; this.#mode1Cache.invalidate(); break;
-            case 'Border':     this.config.opBorder = clamped; break;
-            case 'Background': this.config.opBG = clamped; this.#dirtyFlags |= LcdTimerController.DIRTY.BACKPLATE; break;
-            case 'Reflection': this.config.opReflection = clamped; break;
+            case 'Border':     this.config.opBorder = clamped; this.#backplate.invalidateFrame(); break;
+            case 'Background': this.config.opBG = clamped; this.#backplate.invalidate(); this.#dirtyFlags |= LcdTimerController.DIRTY.BACKPLATE; break;
+            case 'Reflection': this.config.opReflection = clamped; this.#backplate.invalidateOverlay(); this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY; break;
             case 'Shadow':     this.config.opShadow = clamped; this.#digitSprites.invalidate(); break;
             case 'Glow':       this.config.opGlow = clamped; this.#digitSprites.invalidate(); break;
-            case 'Scanlines':  this.config.opScanlines = clamped; break;
-            case 'Phosphor':   this.config.opPhosphor = clamped; break;
+            case 'Scanlines':  this.config.opScanlines = clamped; this.#backplate.invalidateOverlay(); this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY; break;
+            case 'Phosphor':   this.config.opPhosphor = clamped; this.#backplate.invalidateOverlay(); this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY; break;
             case 'BorderSize':
                 this.config.borderMode = clamped;
                 this.#crtEngine.invalidate();
                 this.#procBezel.invalidate();
-                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1 | LcdTimerController.DIRTY.OVERLAY);
+                this.#backplate.invalidateFrame();
+                this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
                 this.#mode1Cache.invalidate();
                 break;
             case 'CrtBezelSize':
@@ -4017,13 +4238,12 @@ class LcdTimerController {
             case 'PadTop':     this.config.padTop = clamped;    this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1); this.#mode1Cache.invalidate(); break;
             case 'PadBottom':  this.config.padBottom = clamped; this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1); this.#mode1Cache.invalidate(); break;
         }
-        this.#backplate.invalidateOverlay();
         this.requestSave();
-        window.Repaint();
+        this.requestRepaint();
     }
 
     onMouseWheel(step) {
-        if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE || this.#displayOff) return false;
+        if (!this.isLive() || this.#displayOff) return false;
         if (!Number.isFinite(step) || step === 0) return false;
         if (this.#opacityTarget) {
             const meta = this.#getSliderMeta(this.#opacityTarget);
@@ -4037,7 +4257,7 @@ class LcdTimerController {
             const d = step > 0 ? -1 : 1;
             this.adjustPosition(this.#positionAdjustMode, isShift ? d : 0, isShift ? 0 : d);
             this.requestSave();
-            window.Repaint();
+            this.requestRepaint();
             return true;
         }
         this.config.displayMode = this.config.displayMode === 0 ? 1 : 0;
@@ -4045,12 +4265,12 @@ class LcdTimerController {
         this.startTimers();
         this.requestSave();
         if (this.config.displayMode === 0) this.refreshClock(true, false);
-        window.Repaint();
+        this.requestRepaint();
         return true;
     }
 
     onLbtnDblClk() {
-        if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE) return;
+        if (!this.isLive()) return;
         if (this.#clickTimer) {
             window.ClearTimeout(this.#clickTimer);
             this.#clickTimer = null;
@@ -4062,35 +4282,35 @@ class LcdTimerController {
         } else if (fb.IsPlaying || fb.IsPaused) {
             this.startTimers();
         }
-        window.Repaint();
+        this.requestRepaint();
     }
 
     onLbtnUp() {
-        if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
         if (Date.now() - this.#lastDblClkTime < 300) return;
         if (this.#displayOff) return;
         if (this.#positionAdjustMode || this.#opacityTarget) {
             this.#positionAdjustMode = null;
             this.#opacityTarget = null;
-            window.Repaint();
+            this.requestRepaint();
             return;
         }
         if (this.config.displayMode === 0) {
             if (this.#clickTimer) window.ClearTimeout(this.#clickTimer);
             this.#clickTimer = window.SetTimeout(() => {
                 this.#clickTimer = null;
-                if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE || this.#displayOff || this.config.displayMode !== 0) return;
+                if (!this.isLive() || this.#displayOff || this.config.displayMode !== 0) return;
                 this.config.modeRemaining = !this.config.modeRemaining;
                 this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
                 this.refreshClock(true, false);
                 this.saveAll();
-                window.Repaint();
+                this.requestRepaint();
             }, 220);
         }
     }
 
     onKeyDown(vkey) {
-        if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
         const ctrl  = utils.IsKeyPressed(0x11);
         const shift = utils.IsKeyPressed(0x10);
         const alt   = utils.IsKeyPressed(0x12);
@@ -4099,7 +4319,7 @@ class LcdTimerController {
             if (this.#positionAdjustMode || this.#opacityTarget) {
                 this.#positionAdjustMode = null;
                 this.#opacityTarget = null;
-                window.Repaint();
+                this.requestRepaint();
                 return true;
             }
         }
@@ -4133,7 +4353,7 @@ class LcdTimerController {
 
         this.adjustPosition(this.#positionAdjustMode, dx, dy);
         this.requestSave();
-        window.Repaint();
+        this.requestRepaint();
         return true;
     }
 
@@ -4142,6 +4362,10 @@ class LcdTimerController {
         const raw = window.GetProperty(`LCD.Preset${slot}`, null);
         if (!raw) return;
         try {
+            if (this.#saveTimeout) {
+                window.ClearTimeout(this.#saveTimeout);
+                this.#saveTimeout = null;
+            }
             const parsed = JSON.parse(raw);
             const sourceConfig = (parsed && parsed.version === 2) ? parsed.config : parsed;
             this.config = LcdTimerController.sanitizeConfig(sourceConfig, this.config);
@@ -4149,7 +4373,8 @@ class LcdTimerController {
 
             this.#positionAdjustMode = null;
             this.#opacityTarget = null;
-            this.loadBezel();
+            this.saveAll();
+            this.loadBezel(true);
             this.#dirtyFlags = LcdTimerController.DIRTY.ALL;
             this.#digitSprites.invalidate();
             this.#mode1Cache.invalidate();
@@ -4158,7 +4383,7 @@ class LcdTimerController {
             this.#procBezel.invalidate();
             this.startTimers();
             if (this.config.displayMode === 0) this.refreshClock(true, false);
-            window.Repaint();
+            this.requestRepaint();
         } catch (err) {
             console.log(`Failed to load preset ${slot}: ${err}`);
         }
@@ -4168,15 +4393,16 @@ class LcdTimerController {
         if (slot < 1 || slot > 3) return;
         const payload = {
             version: 2,
-            config: this.config
+            config: { ...this.config }
         };
         window.SetProperty(`LCD.Preset${slot}`, JSON.stringify(payload));
     }
-
-    // ========================================================================================
+	
+// ========================================================================================
     // CONTEXT MENU (DECLARATIVE MENU BUILDER)
     // ========================================================================================
     showContextMenu(x, y) {
+        if (!this.isLive()) return false;
         if (this.#clickTimer) {
             window.ClearTimeout(this.#clickTimer);
             this.#clickTimer = null;
@@ -4184,7 +4410,7 @@ class LcdTimerController {
         if (this.#positionAdjustMode || this.#opacityTarget) {
             this.#positionAdjustMode = null;
             this.#opacityTarget = null;
-            window.Repaint();
+            this.requestRepaint();
         }
 
         const cfg = this.config;
@@ -4195,8 +4421,17 @@ class LcdTimerController {
         const pickNormColor = (cur) => {
             let c;
             try { c = utils.ColourPicker(window.ID, cur >>> 0); } catch { return null; }
+            if (!this.isLive()) return null;
             if (c === null || c === undefined || c === -1) return null;
             return (c | 0xFF000000) >>> 0;
+        };
+
+        const parseStrictInt = (raw) => {
+            if (raw === null || raw === undefined) return null;
+            const trimmed = raw.trim();
+            if (trimmed === '') return null;
+            const n = Number(trimmed);
+            return Number.isFinite(n) ? Math.round(n) : null;
         };
 
         // 1. Colours (Themes) (Top-Level Quick Access)
@@ -4259,8 +4494,7 @@ class LcdTimerController {
                 if (next !== null) {
                     cfg.custBorder = next;
                     cfg.useCustomBorder = true;
-                    this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                    this.#backplate.invalidate();
+                    this.#backplate.invalidateFrame();
                 }
             });
 
@@ -4282,7 +4516,7 @@ class LcdTimerController {
                 if (cfg.displayMode === 0) this.refreshClock(true, false);
             };
             viewM.addItem('Mode 0: Digital Timer', () => setMode(0), { radio: cfg.displayMode === 0 });
-            viewM.addItem('Mode 1: Track && Tech Details', () => setMode(1), { radio: cfg.displayMode === 1 });
+            viewM.addItem('Mode 1: Track & Tech Details', () => setMode(1), { radio: cfg.displayMode === 1 });
 
             viewM.addSeparator();
             viewM.addItem('Mode 0: Show Codec Label', () => {
@@ -4300,7 +4534,7 @@ class LcdTimerController {
                 cfg.showM1Title = !cfg.showM1Title;
                 this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
             }, { checked: cfg.showM1Title, disabled: cfg.displayMode !== 1 });
-            viewM.addItem('Mode 1: Show Artist && Album', () => {
+            viewM.addItem('Mode 1: Show Artist & Album', () => {
                 cfg.showM1Album = !cfg.showM1Album;
                 this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
             }, { checked: cfg.showM1Album, disabled: cfg.displayMode !== 1 });
@@ -4370,6 +4604,7 @@ class LcdTimerController {
                     m0FontM.addItem(`Custom: ${cfg.clockFontName !== 'Digital' ? cfg.clockFontName : 'Digital-7 Mono'}...`, () => {
                         const cur = cfg.clockFontName === 'Digital' ? 'Digital-7 Mono' : cfg.clockFontName;
                         const f = GdiUtils.prompt('Clock Font Name (Installed Font):', 'Font Selection', cur);
+                        if (!this.isLive()) return;
                         if (f?.trim()) {
                             cfg.clockFontName = f.trim();
                             this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
@@ -4387,43 +4622,46 @@ class LcdTimerController {
 
                     m0FontM.addItem('Codec Font...', () => {
                         const f = GdiUtils.prompt('Codec Font Name:', 'Font Selection', cfg.codecFontName);
-                        if (f?.trim()) { cfg.codecFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
+                        if (!this.isLive()) return;
+                        if (f?.trim()) {
+                            cfg.codecFontName = f.trim();
+                            this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                            this.#mode1Cache.invalidate();
+                        }
                     });
                     m0FontM.addItem('Tech Font...', () => {
                         const f = GdiUtils.prompt('Tech Details Font Name:', 'Font Selection', cfg.techFontName);
+                        if (!this.isLive()) return;
                         if (f?.trim()) { cfg.techFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
                     });
                     m0FontM.addSeparator();
 
                     m0FontM.addItem(`Clock Font Size (${cfg.clockFontSize}pt)...`, () => {
                         const s = GdiUtils.prompt('Clock Font Size (pt):', 'Font Size', cfg.clockFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.clockFontSize = GdiUtils.clamp(n, 8, 120);
-                                this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
-                                this.#digitSprites.invalidate();
-                            }
+                        if (!this.isLive()) return;
+                        const n = parseStrictInt(s);
+                        if (n !== null) {
+                            cfg.clockFontSize = GdiUtils.clamp(n, 8, 120);
+                            this.#dirtyFlags |= LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.LAYOUT;
+                            this.#digitSprites.invalidate();
                         }
                     }, { disabled: cfg.autoFontSize });
                     m0FontM.addItem('Codec Font Size...', () => {
                         const s = GdiUtils.prompt('Codec Font Size (pt):', 'Font Size', cfg.codecFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.codecFontSize = GdiUtils.clamp(n, 8, 80);
-                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                            }
+                        if (!this.isLive()) return;
+                        const n = parseStrictInt(s);
+                        if (n !== null) {
+                            cfg.codecFontSize = GdiUtils.clamp(n, 8, 80);
+                            this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
                         }
                     }, { disabled: cfg.autoFontSize });
                     m0FontM.addItem('Tech Font Size...', () => {
                         const s = GdiUtils.prompt('Tech Font Size (pt):', 'Font Size', cfg.techFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.techFontSize = GdiUtils.clamp(n, 8, 80);
-                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                            }
+                        if (!this.isLive()) return;
+                        const n = parseStrictInt(s);
+                        if (n !== null) {
+                            cfg.techFontSize = GdiUtils.clamp(n, 8, 80);
+                            this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
                         }
                     }, { disabled: cfg.autoFontSize });
                 }, cfg.displayMode !== 0);
@@ -4431,26 +4669,31 @@ class LcdTimerController {
                 fontM.addSubMenu('Mode 1 (Text)', (m1FontM) => {
                     m1FontM.addItem('Text Row Font...', () => {
                         const f = GdiUtils.prompt('Mode 1 Text Font Name:', 'Font Selection', cfg.textRowFontName);
-                        if (f?.trim()) { cfg.textRowFontName = f.trim(); this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT; }
+                        if (!this.isLive()) return;
+                        if (f?.trim()) {
+                            cfg.textRowFontName = f.trim();
+                            this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                            this.#mode1Cache.invalidate();
+                        }
                     });
                     m1FontM.addItem('Text Row Font Size...', () => {
                         const s = GdiUtils.prompt('Mode 1 Text Font Size (pt):', 'Font Size', cfg.textRowFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.textRowFontSize = GdiUtils.clamp(n, 8, 100);
-                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                            }
+                        if (!this.isLive()) return;
+                        const n = parseStrictInt(s);
+                        if (n !== null) {
+                            cfg.textRowFontSize = GdiUtils.clamp(n, 8, 100);
+                            this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                            this.#mode1Cache.invalidate();
                         }
                     }, { disabled: cfg.autoFontSize });
                     m1FontM.addItem(`Codec Font Size (Current: ${cfg.m1CodecFontSize > 0 ? cfg.m1CodecFontSize + 'pt' : 'Auto'})...`, () => {
                         const s = GdiUtils.prompt('Mode 1 Codec Font Size (pt, 0=auto):', 'Font Size', cfg.m1CodecFontSize);
-                        if (s !== null && s.trim() !== '') {
-                            const n = parseInt(s, 10);
-                            if (!Number.isNaN(n)) {
-                                cfg.m1CodecFontSize = GdiUtils.clamp(n, 0, 80);
-                                this.#dirtyFlags |= LcdTimerController.DIRTY.LAYOUT;
-                            }
+                        if (!this.isLive()) return;
+                        const n = parseStrictInt(s);
+                        if (n !== null) {
+                            cfg.m1CodecFontSize = GdiUtils.clamp(n, 0, 80);
+                            this.#dirtyFlags |= (LcdTimerController.DIRTY.LAYOUT | LcdTimerController.DIRTY.MODE1);
+                            this.#mode1Cache.invalidate();
                         }
                     });
                 }, cfg.displayMode !== 1);
@@ -4459,83 +4702,137 @@ class LcdTimerController {
             appM.addSeparator();
 
             appM.addSubMenu('CRT Mode', (crtM) => {
+                const glowPresets = [15, 35, 60, 85, 100];
+                const curvPresets = [0, 25, 50, 75, 100];
+                const bezPresets  = [6, 10, 16, 24];
+
                 crtM.addItem('Enable CRT Mode\tCtrl+Shift+C', () => this.toggleCrtMode(), { checked: cfg.crtMode });
                 crtM.addItem('Phosphor Bloom / RGB Fringe', () => {
                     cfg.crtGlow = !cfg.crtGlow;
-                    this.applyCrtChange();
+                    this.applyCrtChange({ glowChanged: true, repaint: false });
                 }, { checked: cfg.crtGlow, disabled: !cfg.crtMode });
                 crtM.addItem(`Adjust Phosphor Bloom... (${cfg.crtGlowLevel}%)`, () => {
                     if (!cfg.crtMode || !cfg.crtGlow) {
+                        const wasOff = !cfg.crtMode;
                         cfg.crtMode = true;
                         cfg.crtGlow = true;
-                        this.applyCrtChange();
+                        this.applyCrtChange({
+                            layoutChanged:  wasOff && (cfg.crtBezel | 0) >= 2,
+                            paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                            glowChanged:    true,
+                            repaint:        false
+                        });
                     }
                     this.#positionAdjustMode = null;
                     this.#opacityTarget = 'CrtGlowLevel';
-                });
+                }, { radio: cfg.crtMode && cfg.crtGlow && !glowPresets.includes(cfg.crtGlowLevel) });
                 crtM.addItem('Top Glass Sheen', () => {
                     cfg.crtGlare = !cfg.crtGlare;
-                    this.applyCrtChange();
+                    this.applyCrtChange({ repaint: false });
                 }, { checked: cfg.crtGlare, disabled: !cfg.crtMode });
                 crtM.addSeparator();
 
                 crtM.addSubMenu('Phosphor Profile', (phM) => {
                     CrtOverlayEngine.PHOSPHORS.forEach((p, i) => {
                         phM.addItem(p.name, () => {
+                            const wasOff = !cfg.crtMode;
+                            const palChanged = (cfg.crtPhosphor !== i) || (wasOff && i > 0);
                             cfg.crtPhosphor = i;
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  wasOff && (cfg.crtBezel | 0) >= 2,
+                                paletteChanged: palChanged,
+                                glowChanged:    Boolean(cfg.crtGlow && palChanged),
+                                repaint:        false
+                            });
                         }, { radio: cfg.crtMode && cfg.crtPhosphor === i });
                     });
                 });
                 crtM.addSubMenu('Mask Type', (mkM) => {
                     CrtOverlayEngine.MASK_LABELS.forEach((lbl, i) => {
                         mkM.addItem(lbl, () => {
+                            const wasOff = !cfg.crtMode;
                             cfg.crtMaskType = i;
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  wasOff && (cfg.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    wasOff && Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }, { radio: cfg.crtMode && cfg.crtMaskType === i });
                     });
                 });
                 crtM.addSubMenu('Scanlines', (slM) => {
                     slM.addItem('Off', () => {
+                        const wasOff = !cfg.crtMode;
                         cfg.crtScanlines = false;
                         cfg.crtMode = true;
-                        this.applyCrtChange();
+                        this.applyCrtChange({
+                            layoutChanged:  wasOff && (cfg.crtBezel | 0) >= 2,
+                            paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                            glowChanged:    wasOff && Boolean(cfg.crtGlow),
+                            repaint:        false
+                        });
                     }, { radio: cfg.crtMode && !cfg.crtScanlines });
                     slM.addSeparator();
                     CrtOverlayEngine.SCANLINE_LABELS.forEach((lbl, i) => {
                         slM.addItem(lbl, () => {
+                            const wasOff = !cfg.crtMode;
                             cfg.crtScanlines = true;
                             cfg.crtScanlineLevel = i;
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  wasOff && (cfg.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    wasOff && Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }, { radio: cfg.crtMode && cfg.crtScanlines && cfg.crtScanlineLevel === i });
                     });
                 });
                 crtM.addSubMenu('CRT Bezel', (bzM) => {
                     CrtOverlayEngine.BEZEL_LABELS.forEach((lbl, i) => {
                         bzM.addItem(lbl, () => {
+                            const wasOff = !cfg.crtMode;
+                            const oldInset = CrtOverlayEngine.getBezelInset(cfg);
                             cfg.crtBezel = i;
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            const newInset = CrtOverlayEngine.getBezelInset(cfg);
+                            this.applyCrtChange({
+                                layoutChanged:  oldInset !== newInset,
+                                paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    wasOff && Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }, { radio: cfg.crtMode && cfg.crtBezel === i });
                     });
                     bzM.addSeparator();
                     bzM.addItem(`Adjust Bezel Size... (${cfg.crtBezelSize}px)`, () => {
                         if (!cfg.crtMode) {
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  (cfg.crtBezel | 0) >= 2,
+                                paletteChanged: (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }
                         this.#positionAdjustMode = null;
                         this.#opacityTarget = 'CrtBezelSize';
-                    }, { disabled: cfg.crtBezel < 2 });
+                    }, { radio: cfg.crtMode && cfg.crtBezel >= 2 && !bezPresets.includes(cfg.crtBezelSize), disabled: cfg.crtBezel < 2 });
                     bzM.addSeparator();
-                    [6, 10, 16, 24].forEach((px) => {
+                    bezPresets.forEach((px) => {
                         bzM.addItem(`${px}px`, () => {
+                            const wasOff = !cfg.crtMode;
                             cfg.crtBezelSize = px;
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  true,
+                                paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    wasOff && Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }, { radio: cfg.crtMode && cfg.crtBezel >= 2 && cfg.crtBezelSize === px, disabled: cfg.crtBezel < 2 });
                     });
                 });
@@ -4543,11 +4840,16 @@ class LcdTimerController {
                     cvM.addItem(`Adjust Curvature... (${cfg.crtCurvature}%)`, () => {
                         if (!cfg.crtMode) {
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  (cfg.crtBezel | 0) >= 2,
+                                paletteChanged: (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }
                         this.#positionAdjustMode = null;
                         this.#opacityTarget = 'CrtCurvature';
-                    });
+                    }, { radio: cfg.crtMode && !curvPresets.includes(cfg.crtCurvature) });
                     cvM.addSeparator();
                     [
                         ['0% (Flat)',       0],
@@ -4557,24 +4859,36 @@ class LcdTimerController {
                         ['100% (Arcade)', 100]
                     ].forEach(([lbl, pct]) => {
                         cvM.addItem(lbl, () => {
+                            const wasOff = !cfg.crtMode;
                             cfg.crtCurvature = pct;
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  wasOff && (cfg.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    wasOff && Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }, { radio: cfg.crtMode && cfg.crtCurvature === pct });
                     });
                 });
                 crtM.addSubMenu('Vignette', (vgM) => {
                     CrtOverlayEngine.VIGNETTE_LABELS.forEach((lbl, i) => {
                         vgM.addItem(lbl, () => {
+                            const wasOff = !cfg.crtMode;
                             cfg.crtVignette = i;
                             cfg.crtMode = true;
-                            this.applyCrtChange();
+                            this.applyCrtChange({
+                                layoutChanged:  wasOff && (cfg.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (cfg.crtPhosphor | 0) > 0,
+                                glowChanged:    wasOff && Boolean(cfg.crtGlow),
+                                repaint:        false
+                            });
                         }, { radio: cfg.crtMode && cfg.crtVignette === i });
                     });
                 });
             });
 
-            appM.addSubMenu('Overlays && FX', (fxM) => {
+            appM.addSubMenu('Overlays & FX', (fxM) => {
                 fxM.addItem('Disable All Overlays', () => {
                     cfg.overlayAllOff = !cfg.overlayAllOff;
                     this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
@@ -4704,7 +5018,7 @@ class LcdTimerController {
                         if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
                             cfg.bezelFile = bezelNames[0];
                         }
-                        this.loadBezel();
+                        this.loadBezel(true);
                         this.saveAll();
                     }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
 
@@ -4726,7 +5040,7 @@ class LcdTimerController {
                             bzM.addItem(name, () => {
                                 cfg.bezelEnabled = true;
                                 cfg.bezelFile = name;
-                                this.loadBezel();
+                                this.loadBezel(true);
                             }, { radio: curBzIdx === bi });
                         });
                     }
@@ -4734,21 +5048,24 @@ class LcdTimerController {
                     bzM.addSeparator();
                     bzM.addItem('Set Bezel Folder...', () => {
                         const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
-                        if (f) {
+                        if (!this.isLive()) return;
+                        if (f !== null) {
                             const cleaned = GdiUtils.sanitizePath(f);
                             const resolved = this.resolveProfileFolder(cleaned);
                             if (resolved && utils.IsDirectory(resolved)) {
                                 cfg.bezelFolder = cleaned;
                                 this.#cachedBezelImages = null;
                                 this.#cachedBezelFolder = null;
-                                this.loadBezel();
+                                this.loadBezel(true);
+                            } else if (cleaned) {
+                                this.#showToast('Bezel folder not found');
                             }
                         }
                     });
                     bzM.addItem('Reload Bezel List', () => {
                         this.#cachedBezelImages = null;
                         this.#cachedBezelFolder = null;
-                        this.loadBezel();
+                        this.loadBezel(true);
                     });
                 });
 
@@ -4760,16 +5077,14 @@ class LcdTimerController {
                     borderM.addSeparator();
                     borderM.addItem('Use Custom Border Color', () => {
                         cfg.useCustomBorder = !cfg.useCustomBorder;
-                        this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                        this.#backplate.invalidate();
+                        this.#backplate.invalidateFrame();
                     }, { checked: cfg.useCustomBorder });
                     borderM.addItem('Setup Custom Border Color...', () => {
                         const next = pickNormColor(cfg.custBorder);
                         if (next !== null) {
                             cfg.custBorder = next;
                             cfg.useCustomBorder = true;
-                            this.#dirtyFlags |= LcdTimerController.DIRTY.OVERLAY;
-                            this.#backplate.invalidate();
+                            this.#backplate.invalidateFrame();
                         }
                     });
                 });
@@ -4817,9 +5132,14 @@ class LcdTimerController {
                 this.startTimers();
                 if (this.config.displayMode === 0) this.refreshClock(true, false);
             });
-            maintM.addItem('Factory Reset (All Settings && Overlays)...', () => {
+            maintM.addItem('Factory Reset (All Settings & Overlays)...', () => {
                 const confirm = GdiUtils.prompt('Type YES to reset all settings, custom colors and bezel paths to factory defaults:', 'Confirm Factory Reset', '');
-                if (confirm?.toUpperCase() === 'YES') {
+                if (!this.isLive()) return;
+                if (confirm?.trim().toUpperCase() === 'YES') {
+                    if (this.#saveTimeout) {
+                        window.ClearTimeout(this.#saveTimeout);
+                        this.#saveTimeout = null;
+                    }
                     for (let p = 1; p <= 3; p++) window.SetProperty(`LCD.Preset${p}`, null);
                     this.config = SettingsSchema.reset(this.config, { includeResetAll: true, defaults: LcdTimerController.DEFAULTS });
                     this.saveAll();
@@ -4841,22 +5161,19 @@ class LcdTimerController {
         });
 
         const selected = m.track(x, y);
-        if (selected === 0) return true;
+        if (!this.isLive() || selected === 0) return true;
 
         this.requestSave();
-        window.Repaint();
+        this.requestRepaint();
         return true;
     }
 
     onColoursChanged() {
-        this.#dirtyFlags |= (LcdTimerController.DIRTY.BACKPLATE | LcdTimerController.DIRTY.DIGITS | LcdTimerController.DIRTY.MODE1);
-        this.#backplate.invalidate();
-        this.#digitSprites.invalidate();
-        this.#mode1Cache.invalidate();
-        window.Repaint();
+        // Panel uses internal THEMES / custom colours / CRT phosphor palettes exclusively.
     }
 
     onFontChanged() {
+        if (!this.isLive()) return;
         const dpiChanged = GdiUtils.refreshDpi();
         this.#dpiScale = GdiUtils.dpiScale;
         if (dpiChanged) {
@@ -4870,12 +5187,12 @@ class LcdTimerController {
         this.#backplate.invalidate();
         this.#crtEngine.invalidate();
         this.#procBezel.invalidate();
-        window.Repaint();
+        this.requestRepaint();
     }
 
     onNotifyData(name, info) {
-        if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE) return;
-        if (name === 'LcdThemeSync' && typeof info === 'string') {
+        if (!this.isLive()) return;
+        if (name === 'LcdThemeSync' && info !== null && info !== undefined) {
             if (!this.config.syncTheme) return;
             const themeName = String(info);
             this.setThemeByName(themeName, false);
@@ -4884,14 +5201,17 @@ class LcdTimerController {
 
     dispose() {
         if (this.#lifecycle === LcdTimerController.LIFECYCLE.SHUTDOWN) return;
-        this.saveAll();
+        if (this.#saveTimeout) {
+            window.ClearTimeout(this.#saveTimeout);
+            this.#saveTimeout = null;
+            this.saveAll();
+        }
         this.#lifecycle = LcdTimerController.LIFECYCLE.SHUTDOWN;
         this.stopTimers();
 
         if (this.#initTimer)          { window.ClearTimeout(this.#initTimer);          this.#initTimer = null; }
         if (this.#repaintTimer)       { window.ClearTimeout(this.#repaintTimer);       this.#repaintTimer = null; }
         if (this.#clickTimer)         { window.ClearTimeout(this.#clickTimer);         this.#clickTimer = null; }
-        if (this.#saveTimeout)        { window.ClearTimeout(this.#saveTimeout);        this.#saveTimeout = null; }
         if (this.#bezelNotifyTimeout) { window.ClearTimeout(this.#bezelNotifyTimeout); this.#bezelNotifyTimeout = null; }
 
         this.#backplate.dispose();
@@ -4901,6 +5221,14 @@ class LcdTimerController {
         this.#mode1Cache.dispose();
         if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
         this.#fonts.clear();
+        this.#cachedBezelImages = null;
+        this.#cachedBezelFolder = null;
+        this.#positionAdjustMode = null;
+        this.#opacityTarget = null;
+        this.#bezelNotifyText = '';
+        this.#lastTimeStr = '';
+        this.#lastSizeW = 0;
+        this.#lastSizeH = 0;
     }
 }
 
@@ -4922,7 +5250,7 @@ function on_playback_starting() {
     const infoChanged = app.updateInfo();
     app.startTimers();
     app.refreshClock(true, !infoChanged);
-    if (infoChanged || app.config.displayMode === 1) window.Repaint();
+    if (infoChanged || app.config.displayMode === 1) app.requestRepaint();
 }
 
 function on_playback_new_track() {
@@ -4930,7 +5258,7 @@ function on_playback_new_track() {
     const infoChanged = app.updateInfo();
     app.startTimers();
     app.refreshClock(true, !infoChanged);
-    if (infoChanged || app.config.displayMode === 1) window.Repaint();
+    if (infoChanged || app.config.displayMode === 1) app.requestRepaint();
 }
 
 function on_playback_stop(reason) {
@@ -4938,7 +5266,7 @@ function on_playback_stop(reason) {
     app.stopTimers();
     if (reason !== 2) {
         app.updateInfo();
-        window.Repaint();
+        app.requestRepaint();
     }
 }
 
@@ -4946,13 +5274,12 @@ function on_playback_pause(status) {
     if (!app.isLive()) return;
     app.startTimers();
     if (!status) app.refreshClock(true, false);
-    window.Repaint();
+    app.requestRepaint();
 }
 
 function on_playback_seek() {
     if (!app.isLive()) return;
-    app.refreshClock(true, false);
-    window.Repaint();
+    app.refreshClock(true, true);
 }
 
 function on_playback_time(time) {
@@ -4973,7 +5300,7 @@ function on_metadb_changed(handles, fromhook) {
     try {
         const np = fb.GetNowPlaying();
         if (np && (!handles || handles.Find(np) !== -1)) {
-            if (app.updateInfo()) window.Repaint();
+            if (app.updateInfo()) app.requestRepaint();
         }
     } catch {}
 }
@@ -4991,6 +5318,7 @@ function on_mouse_lbtn_up() {
 }
 
 function on_mouse_rbtn_up(x, y, mask) {
+    if (!app?.isLive()) return false;
     if (mask & 4) return false;
     return app.showContextMenu(x, y);
 }
@@ -5004,7 +5332,7 @@ function on_notify_data(name, info) {
 }
 
 function on_script_unload() {
-    app.dispose();
+    if (app && typeof app.dispose === 'function') app.dispose();
 }
 
 // Initialize Controller

@@ -1,7 +1,7 @@
 'use strict';
 
            // ============== AUTHOR L.E.D. ============== \\
-          // ==-== 	  Audio PlayBack Buttons v3.1    ==-== \\
+          // ==-== 	  Audio PlayBack Buttons v3.2    ==-== \\
          // ========== PlayBack and Custom Sets =========== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('Playback Buttons Pro', { 
     author: 'L.E.D.', 
-    version: '3.1', 
+    version: '3.2', 
     features: { grab_focus: true } 
 });
 
@@ -82,6 +82,12 @@ class GdiUtils {
         return this.RGB(r, g, b);
     }
 
+    static basename(path) {
+        const s = String(path || '');
+        const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+        return idx === -1 ? s : s.substring(idx + 1);
+    }
+
     static sanitizePath(str) {
         if (!str || typeof str !== 'string') return '';
         const clean = str.replace(/^["']+|["']+$/g, '').trim();
@@ -107,15 +113,30 @@ class GdiUtils {
         }
     }
 
-    static tintImage(img, tintColour) {
+    static measureTextWidth(gr, text, font, fallbackW = 0) {
+        if (!gr || !font) return fallbackW;
+        const s = String(text ?? '');
+        if (!s) return 0;
+        if (typeof gr.CalcTextWidth === 'function') {
+            try {
+                const w = gr.CalcTextWidth(s, font);
+                if (Number.isFinite(w) && w >= 0) return Math.ceil(w);
+            } catch {}
+        }
+        try {
+            const info = gr.MeasureString(s, font, 0, 0, 10000, 10000);
+            if (info && Number.isFinite(info.Width) && info.Width >= 0) return Math.ceil(info.Width);
+        } catch {}
+        return fallbackW;
+    }
+
+    static createTintMask(img) {
         if (!img || img.Width <= 0 || img.Height <= 0) return null;
         const w = img.Width;
         const h = img.Height;
-        let bmp = null;
         let mask = null;
         let inverted = null;
         let mg = null;
-        let g = null;
         let failed = false;
 
         try {
@@ -150,10 +171,15 @@ class GdiUtils {
             let maskSrc = img;
             if (isLight && typeof img.Clone === 'function') {
                 try {
-                    inverted = img.Clone(0, 0, w, h);
-                    if (inverted && typeof inverted.InvertColours === 'function') {
-                        inverted.InvertColours();
-                        maskSrc = inverted;
+                    const cloned = img.Clone(0, 0, w, h);
+                    if (cloned && cloned.Width > 0 && cloned.Height > 0) {
+                        inverted = cloned;
+                        if (typeof inverted.InvertColours === 'function') {
+                            inverted.InvertColours();
+                            maskSrc = inverted;
+                        }
+                    } else if (cloned) {
+                        try { cloned.Dispose(); } catch {}
                     }
                 } catch {
                     maskSrc = img;
@@ -161,23 +187,40 @@ class GdiUtils {
             }
 
             mask = gdi.CreateImage(w, h);
-            if (!mask) throw new Error('Unable to create mask bitmap');
+            if (!mask || mask.Width <= 0 || mask.Height <= 0) throw new Error('Unable to create mask bitmap');
             mg = mask.GetGraphics();
             if (!mg) throw new Error('Unable to obtain mask graphics');
 
             mg.FillSolidRect(0, 0, w, h, this.RGB(255, 255, 255));
-            mg.SetInterpolationMode(7);
             mg.DrawImage(maskSrc, 0, 0, w, h, 0, 0, w, h, 0, 255);
-            mask.ReleaseGraphics(mg);
-            mg = null;
+        } catch {
+            failed = true;
+        } finally {
+            if (mg && mask) { try { mask.ReleaseGraphics(mg); } catch { failed = true; } mg = null; }
+            if (inverted)   { try { inverted.Dispose(); }       catch {} inverted = null; }
+        }
 
+        if (!failed && mask) return mask;
+        if (mask) { try { mask.Dispose(); } catch {} }
+        return null;
+    }
+
+    static tintWithMask(mask, tintColour) {
+        if (!mask || mask.Width <= 0 || mask.Height <= 0) return null;
+        const w = mask.Width;
+        const h = mask.Height;
+        let bmp = null;
+        let g = null;
+        let failed = false;
+
+        try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create tinted bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create tinted bitmap');
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain tinted graphics');
 
-            const rgb = this.toRGB(tintColour);
-            g.FillSolidRect(0, 0, w, h, this.RGBA(rgb[0], rgb[1], rgb[2], 255));
+            const [r, gr, b] = this.toRGB(tintColour);
+            g.FillSolidRect(0, 0, w, h, this.RGBA(r, gr, b, 255));
             bmp.ReleaseGraphics(g);
             g = null;
 
@@ -185,15 +228,22 @@ class GdiUtils {
         } catch {
             failed = true;
         } finally {
-            if (mg && mask) { try { mask.ReleaseGraphics(mg); } catch {} mg = null; }
-            if (g && bmp)   { try { bmp.ReleaseGraphics(g); }   catch {} g = null; }
-            if (mask)       { try { mask.Dispose(); }           catch {} mask = null; }
-            if (inverted)   { try { inverted.Dispose(); }       catch {} inverted = null; }
+            if (g && bmp) { try { bmp.ReleaseGraphics(g); } catch { failed = true; } g = null; }
         }
 
         if (!failed && bmp) return bmp;
         if (bmp) { try { bmp.Dispose(); } catch {} }
         return null;
+    }
+
+    static tintImage(img, tintColour) {
+        const mask = this.createTintMask(img);
+        if (!mask) return null;
+        try {
+            return this.tintWithMask(mask, tintColour);
+        } finally {
+            try { mask.Dispose(); } catch {}
+        }
     }
 }
 
@@ -229,7 +279,7 @@ class MenuBuilder {
         );
 
         // Only radio items use the mutual-exclusion bullet
-        if (opts.radio) {
+        if (opts.radio && !opts.checked) {
             this.#menu.CheckMenuRadioItem(id, id, id);
         }
 
@@ -385,7 +435,10 @@ class SettingsSchema {
                 if (typeof raw === 'boolean') return fallback;
                 if (typeof raw === 'string' && raw.trim() === '') return fallback;
                 const n = Number(raw);
-                return Number.isFinite(n) ? (n >>> 0) : fallback;
+                if (!Number.isFinite(n)) return fallback;
+                const u = n >>> 0;
+                if (u === 0) return fallback;
+                return ((u >>> 24) === 0 ? (0xFF000000 | u) : u) >>> 0;
             }
             case 'path': {
                 const s = GdiUtils.sanitizePath(String(raw || ''));
@@ -405,7 +458,7 @@ class SettingsSchema {
         return out;
     }
 
-    static setField(config, key, value) {
+    static setField(config, key, value, persist = true) {
         const f = this.#byKey.get(key);
         if (!f) {
             config[key] = value;
@@ -413,7 +466,7 @@ class SettingsSchema {
         }
         const coerced = this.coerce(f, value, config[key]);
         config[key] = coerced;
-        window.SetProperty(f.prop, coerced);
+        if (persist) window.SetProperty(f.prop, coerced);
         return coerced;
     }
 
@@ -433,11 +486,11 @@ class SettingsSchema {
         return out;
     }
 
-    static applyGroup(config, raw, groupName) {
+    static applyGroup(config, raw, groupName, useFieldDefaults = false) {
         if (!raw || typeof raw !== 'object') return;
         for (const f of this.FIELDS) {
             if (f.group === groupName && Object.prototype.hasOwnProperty.call(raw, f.key)) {
-                config[f.key] = this.coerce(f, raw[f.key], config[f.key]);
+                config[f.key] = this.coerce(f, raw[f.key], useFieldDefaults ? f.def : config[f.key]);
             }
         }
     }
@@ -502,6 +555,9 @@ class PlayButton {
     w = 0;
     h = 0;
 
+    #failedKey = '';
+    #usesFallback = false;
+
     #sourceSlots = {
         primary:   { src: null, hoverSrc: null, downSrc: null, normal: null, hover: null, down: null },
         alternate: { src: null, hoverSrc: null, downSrc: null, normal: null, hover: null, down: null }
@@ -519,6 +575,10 @@ class PlayButton {
         this.baseName = baseName;
         this.onClick = onClick;
         this.tipText = tipText;
+    }
+
+    get usesFallback() {
+        return this.#usesFallback;
     }
 
     #freeScaledSlot(slot) {
@@ -549,7 +609,25 @@ class PlayButton {
         }
     }
 
+    #loadValidImage(path) {
+        if (!path || !utils.IsFile(path)) return null;
+        let img = null;
+        try {
+            img = gdi.Image(path);
+        } catch {
+            img = null;
+        }
+        if (img && img.Width > 0 && img.Height > 0) return img;
+        if (img) {
+            try { img.Dispose(); } catch {}
+        }
+        return null;
+    }
+
     dispose() {
+        this.#failedKey = '';
+        this.#usesFallback = false;
+
         this.#freeScaledSlot(this.#scaledSlots.primary);
         this.#freeScaledSlot(this.#scaledSlots.alternate);
         this.#freeScaledSlot(this.#scaledSlots.fallback);
@@ -571,31 +649,45 @@ class PlayButton {
         this.#freeSourceSlot(slot);
 
         const primaryPath = controller.getButtonImagePath(name);
-        if (primaryPath && utils.IsFile(primaryPath)) {
-            try { slot.src = gdi.Image(primaryPath); } catch { slot.src = null; }
-        }
+        slot.src = this.#loadValidImage(primaryPath);
 
         for (const suf of ['_h', '_hover', '_hot']) {
             const hPath = controller.getButtonImagePath(name, suf);
-            if (hPath && utils.IsFile(hPath)) {
-                try { slot.hoverSrc = gdi.Image(hPath); } catch { slot.hoverSrc = null; }
-                if (slot.hoverSrc) break;
+            const hImg = this.#loadValidImage(hPath);
+            if (hImg) {
+                slot.hoverSrc = hImg;
+                break;
             }
         }
 
         for (const suf of ['_d', '_down', '_p', '_pressed', '_click']) {
             const dPath = controller.getButtonImagePath(name, suf);
-            if (dPath && utils.IsFile(dPath)) {
-                try { slot.downSrc = gdi.Image(dPath); } catch { slot.downSrc = null; }
-                if (slot.downSrc) break;
+            const dImg = this.#loadValidImage(dPath);
+            if (dImg) {
+                slot.downSrc = dImg;
+                break;
             }
         }
 
         if (slot.src) {
             if (controller.config.useTint) {
-                slot.normal = GdiUtils.tintImage(slot.src, controller.config.colorNormal) || slot.src;
-                slot.hover  = GdiUtils.tintImage(slot.hoverSrc || slot.src, controller.config.colorHover) || slot.hoverSrc || slot.src;
-                slot.down   = GdiUtils.tintImage(slot.downSrc  || slot.src, controller.config.colorDown)  || slot.downSrc  || slot.src;
+                let sharedMask = null;
+                try {
+                    sharedMask = GdiUtils.createTintMask(slot.src);
+                    slot.normal = (sharedMask && GdiUtils.tintWithMask(sharedMask, controller.config.colorNormal)) || slot.src;
+                    slot.hover  = (slot.hoverSrc
+                        ? GdiUtils.tintImage(slot.hoverSrc, controller.config.colorHover)
+                        : (sharedMask && GdiUtils.tintWithMask(sharedMask, controller.config.colorHover)))
+                        || slot.hoverSrc || slot.src;
+                    slot.down   = (slot.downSrc
+                        ? GdiUtils.tintImage(slot.downSrc, controller.config.colorDown)
+                        : (sharedMask && GdiUtils.tintWithMask(sharedMask, controller.config.colorDown)))
+                        || slot.downSrc || slot.src;
+                } finally {
+                    if (sharedMask) {
+                        try { sharedMask.Dispose(); } catch {}
+                    }
+                }
             } else {
                 slot.normal = slot.src;
                 slot.hover  = slot.hoverSrc || null;
@@ -605,6 +697,8 @@ class PlayButton {
     }
 
     invalidateScaledCache() {
+        this.#failedKey = '';
+        this.#usesFallback = false;
         this.#freeScaledSlot(this.#scaledSlots.primary);
         this.#freeScaledSlot(this.#scaledSlots.alternate);
         this.#freeScaledSlot(this.#scaledSlots.fallback);
@@ -618,12 +712,14 @@ class PlayButton {
         this.w = w;
         this.h = h;
 
-        if (boundsChanged || (!this.#scaledSlots.primary.normal && !this.#scaledSlots.fallback.normal)) {
-            this.#bakeSprites(controller);
+        const hasScaled = Boolean(this.#scaledSlots.primary.normal || this.#scaledSlots.fallback.normal);
+        const bakeKey = `${w}x${h}:${controller.config.stretchFill ? 1 : 0}:${controller.config.useTint ? 1 : 0}`;
+        if (boundsChanged || (!hasScaled && this.#failedKey !== bakeKey)) {
+            this.#bakeSprites(controller, bakeKey);
         }
     }
 
-    #bakeSprites(controller) {
+    #bakeSprites(controller, bakeKey) {
         this.invalidateScaledCache();
         if (this.w <= 0 || this.h <= 0) return;
 
@@ -634,17 +730,15 @@ class PlayButton {
             const hasDedicatedDown  = Boolean(srcSlot.down);
 
             for (const key of ['normal', 'hover', 'down']) {
-                let srcBmp = srcSlot[key] || srcSlot.normal || srcSlot.src;
-                if (!srcBmp) continue;
+                const srcBmp = srcSlot[key] || srcSlot.normal || srcSlot.src;
+                if (!srcBmp || srcBmp.Width <= 0 || srcBmp.Height <= 0) continue;
 
                 let bmp = null, g = null, failed = false;
                 try {
                     bmp = gdi.CreateImage(this.w, this.h);
-                    if (!bmp) throw new Error('Unable to create button sprite bitmap');
+                    if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create button sprite bitmap');
                     g = bmp.GetGraphics();
                     if (!g) throw new Error('Unable to obtain button graphics');
-
-                    g.SetInterpolationMode(7);
 
                     let opacity = 255;
                     let offX = 0, offY = 0;
@@ -661,15 +755,20 @@ class PlayButton {
                         }
                     }
 
-                    if (controller.config.stretchFill) {
-                        g.DrawImage(srcBmp, offX, offY, this.w, this.h, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
-                    } else {
-                        const s = Math.min(this.w / srcBmp.Width, this.h / srcBmp.Height);
-                        const dw = Math.max(1, Math.floor(srcBmp.Width * s));
-                        const dh = Math.max(1, Math.floor(srcBmp.Height * s));
-                        const dx = Math.round((this.w - dw) / 2) + offX;
-                        const dy = Math.round((this.h - dh) / 2) + offY;
-                        g.DrawImage(srcBmp, dx, dy, dw, dh, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
+                    g.SetInterpolationMode(7);
+                    try {
+                        if (controller.config.stretchFill) {
+                            g.DrawImage(srcBmp, offX, offY, this.w, this.h, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
+                        } else {
+                            const s = Math.min(this.w / srcBmp.Width, this.h / srcBmp.Height);
+                            const dw = Math.max(1, Math.floor(srcBmp.Width * s));
+                            const dh = Math.max(1, Math.floor(srcBmp.Height * s));
+                            const dx = Math.round((this.w - dw) / 2) + offX;
+                            const dy = Math.round((this.h - dh) / 2) + offY;
+                            g.DrawImage(srcBmp, dx, dy, dw, dh, 0, 0, srcBmp.Width, srcBmp.Height, 0, opacity);
+                        }
+                    } finally {
+                        try { g.SetInterpolationMode(0); } catch {}
                     }
                 } catch {
                     failed = true;
@@ -703,8 +802,13 @@ class PlayButton {
             bakeSlot(this.#sourceSlots.alternate, this.#scaledSlots.alternate);
         }
 
-        if (!hasPrimary) {
-            this.#bakeFallbackSprites(controller);
+        if (hasPrimary) {
+            this.#usesFallback = false;
+            this.#failedKey = '';
+        } else {
+            this.#usesFallback = true;
+            const hasFallback = this.#bakeFallbackSprites(controller);
+            this.#failedKey = hasFallback ? '' : bakeKey;
         }
     }
 
@@ -719,7 +823,7 @@ class PlayButton {
 
         const fontSize = Math.max(12, Math.floor(Math.min(this.w, this.h) * 0.45));
         const font = controller.fonts.get('Segoe UI Symbol', fontSize, 0) || controller.fonts.get('Segoe UI', fontSize, 0);
-        if (!font) return;
+        if (!font) return false;
 
         let isLightBg = false;
         if (controller.config.useBgColor) {
@@ -740,18 +844,22 @@ class PlayButton {
         };
 
         const renderGlyphs = (glyphChar, destSlot) => {
-            if (!glyphChar) return;
+            if (!glyphChar) return false;
             for (const key of ['normal', 'hover', 'down']) {
                 let bmp = null, g = null, failed = false;
                 try {
                     bmp = gdi.CreateImage(this.w, this.h);
-                    if (!bmp) throw new Error('Unable to create fallback sprite bitmap');
+                    if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create fallback sprite bitmap');
                     g = bmp.GetGraphics();
                     if (!g) throw new Error('Unable to obtain fallback graphics');
 
                     g.SetTextRenderingHint(4);
-                    const off = (key === 'down') ? Math.max(1, GdiUtils.scale(1)) : 0;
-                    g.DrawString(glyphChar, font, colors[key], off, off, this.w, this.h, 0x11000000);
+                    try {
+                        const off = (key === 'down') ? Math.max(1, GdiUtils.scale(1)) : 0;
+                        g.DrawString(glyphChar, font, colors[key], off, off, this.w, this.h, 0x11000000);
+                    } finally {
+                        try { g.SetTextRenderingHint(0); } catch {}
+                    }
                 } catch {
                     failed = true;
                 } finally {
@@ -776,17 +884,18 @@ class PlayButton {
                     try { bmp.Dispose(); } catch {}
                 }
             }
+            return Boolean(destSlot.normal);
         };
 
-        renderGlyphs(glyphMap[this.id] || '', this.#scaledSlots.fallback);
-
+        const ok = renderGlyphs(glyphMap[this.id] || '', this.#scaledSlots.fallback);
         if (this.id === 'play') {
             renderGlyphs(glyphMap.pause, this.#scaledSlots.fallbackAlternate);
         }
+        return ok;
     }
 
     contains(mx, my) {
-        return mx >= this.x && mx <= this.x + this.w && my >= this.y && my <= this.y + this.h;
+        return mx >= this.x && mx < this.x + this.w && my >= this.y && my < this.y + this.h;
     }
 
     draw(gr) {
@@ -798,17 +907,16 @@ class PlayButton {
             slot = this.#scaledSlots.alternate;
         }
 
-        let bakedImg = slot[this.state] || slot.normal;
-        let rawKey = this.state === 'hover' ? 'rawHover' : (this.state === 'down' ? 'rawDown' : 'rawNormal');
-        let rawImg = slot[rawKey] || slot.rawNormal;
-
-        if (!bakedImg) {
-            const fbSlot = (this.id === 'play' && isPlaying && this.#scaledSlots.fallbackAlternate.normal)
+        if (!slot.normal) {
+            slot = (this.id === 'play' && isPlaying && this.#scaledSlots.fallbackAlternate.normal)
                 ? this.#scaledSlots.fallbackAlternate
                 : this.#scaledSlots.fallback;
-            bakedImg = fbSlot[this.state] || fbSlot.normal;
-            rawImg = fbSlot[rawKey] || fbSlot.rawNormal;
         }
+
+        const activeKey = slot[this.state] ? this.state : 'normal';
+        const bakedImg = slot[activeKey];
+        const rawKey = activeKey === 'hover' ? 'rawHover' : (activeKey === 'down' ? 'rawDown' : 'rawNormal');
+        const rawImg = slot[rawKey];
 
         if (rawImg && typeof gr.GdiAlphaBlend === 'function') {
             gr.GdiAlphaBlend(rawImg, this.x, this.y, this.w, this.h, 0, 0, this.w, this.h, 255);
@@ -840,6 +948,9 @@ class PlayButtonsController {
 
     #lifecycle   = PlayButtonsController.LIFECYCLE.BOOT;
     #wasHidden   = false;
+    #layoutDirty = false;
+    #lastSizeW   = 0;
+    #lastSizeH   = 0;
     #profileBase = '';
     buttonsBaseDir = '';
 
@@ -853,6 +964,8 @@ class PlayButtonsController {
     #bezelBmp          = null;
     #bezelLayerBmp     = null;
     #bezelLayerRawBmp  = null;
+    #bezelLayerKey     = '';
+    #bezelFailedKey    = '';
     #cachedBezelImages = null;
     #cachedBezelFolder = null;
     #cachedStyles      = null;
@@ -861,9 +974,7 @@ class PlayButtonsController {
     #repaintTimer  = null;
     #notifyText    = '';
     #notifyTimeout = null;
-    #notifyFont    = null;
     #sliderTarget  = null;
-    #hudFont       = null;
     #saveTimeout   = null;
 
     #imgLoader = new AsyncImageLoader();
@@ -881,6 +992,10 @@ class PlayButtonsController {
         if (savedStyleCfg) SettingsSchema.applyGroup(this.config, savedStyleCfg, 'style');
     }
 
+    get isLive() {
+        return this.#lifecycle === PlayButtonsController.LIFECYCLE.LIVE;
+    }
+
     scale(size) {
         return GdiUtils.scale(size);
     }
@@ -890,25 +1005,48 @@ class PlayButtonsController {
         this.loadBezel();
         this.initButtons();
         this.updatePlayState();
-        this.buildLayout(window.Width, window.Height);
-        window.Repaint();
+
+        if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+            this.buildLayout(window.Width, window.Height);
+            this.requestRepaint();
+        } else {
+            this.#layoutDirty = true;
+        }
 
         this.#initTimer = window.SetTimeout(() => {
             this.#initTimer = null;
-            if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN) return;
-            this.buildLayout(window.Width, window.Height);
-            window.Repaint();
+            if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+            if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
+                this.#layoutDirty = true;
+                return;
+            }
+            if (this.#layoutDirty || window.Width !== this.#lastSizeW || window.Height !== this.#lastSizeH) {
+                this.buildLayout(window.Width, window.Height);
+                this.requestRepaint();
+            }
         }, 0);
     }
 
     requestRepaint() {
-        if (this.#repaintTimer || this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE || !window.IsVisible) return;
+        if (this.#repaintTimer || this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE ||
+            !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
         this.#repaintTimer = window.SetTimeout(() => {
             this.#repaintTimer = null;
-            if (this.#lifecycle === PlayButtonsController.LIFECYCLE.LIVE && window.IsVisible) {
+            if (this.#lifecycle === PlayButtonsController.LIFECYCLE.LIVE &&
+                window.IsVisible && window.Width > 0 && window.Height > 0) {
                 window.Repaint();
             }
         }, 0);
+    }
+
+    #flushPendingSave() {
+        if (this.#saveTimeout) {
+            window.ClearTimeout(this.#saveTimeout);
+            this.#saveTimeout = null;
+            this.saveStyleConfig(this.config.buttonStyle);
+            this.#saveCoreProperties();
+            this.saveBezelConfig();
+        }
     }
 
     #getSafeUIColour() {
@@ -975,13 +1113,28 @@ class PlayButtonsController {
 
     #switchStylePack(styleName) {
         if (styleName === this.config.buttonStyle) return false;
+        this.#flushPendingSave();
         this.saveStyleConfig(this.config.buttonStyle);
         SettingsSchema.setField(this.config, 'buttonStyle', styleName);
-        SettingsSchema.applyGroup(this.config, this.#loadStyleConfig(this.config.buttonStyle) || PlayButtonsController.DEFAULTS, 'style');
+        SettingsSchema.applyGroup(this.config, this.#loadStyleConfig(this.config.buttonStyle) || PlayButtonsController.DEFAULTS, 'style', true);
         this.#saveCoreProperties();
         this.reloadAssets();
-        this.buildLayout(window.Width, window.Height);
+        if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+            this.buildLayout(window.Width, window.Height);
+        } else {
+            this.#layoutDirty = true;
+        }
         return true;
+    }
+
+    #hasAnyButtonIcon(dirPath) {
+        const base = dirPath.endsWith('\\') ? dirPath : `${dirPath}\\`;
+        return Boolean(
+            this.findIconExt(base, 'stop') ||
+            this.findIconExt(base, 'play') ||
+            this.findIconExt(base, 'previous') ||
+            this.findIconExt(base, 'next')
+        );
     }
 
     #resolveButtonsBaseDir() {
@@ -1003,20 +1156,17 @@ class PlayButtonsController {
             if (!dir.endsWith('\\')) dir += '\\';
             const cleanDir = GdiUtils.sanitizePath(dir);
             if (utils.IsDirectory(cleanDir)) {
-                for (const ext of PlayButtonsController.EXTENSIONS) {
-                    if (utils.IsFile(`${dir}stop${ext}`) || utils.IsFile(`${dir}play${ext}`)) return dir;
-                }
-                const subdirs = utils.Glob(`${cleanDir}\\*`, 0);
+                if (this.#hasAnyButtonIcon(dir)) return dir;
+                const sep = cleanDir.endsWith('\\') ? '' : '\\';
+                const subdirs = utils.Glob(`${cleanDir}${sep}*`, 0);
                 if (Array.isArray(subdirs)) {
                     for (const s of subdirs) {
+                        if (typeof s !== 'string') continue;
                         const cleanSub = GdiUtils.sanitizePath(s);
-                        const folderName = cleanSub.substring(cleanSub.lastIndexOf('\\') + 1);
+                        const folderName = GdiUtils.basename(cleanSub);
                         if (folderName === '.' || folderName === '..') continue;
-                        if (utils.IsDirectory(cleanSub)) {
-                            const subPath = `${cleanSub}\\`;
-                            for (const ext of PlayButtonsController.EXTENSIONS) {
-                                if (utils.IsFile(`${subPath}stop${ext}`) || utils.IsFile(`${subPath}play${ext}`)) return dir;
-                            }
+                        if (utils.IsDirectory(cleanSub) && this.#hasAnyButtonIcon(`${cleanSub}\\`)) {
+                            return dir;
                         }
                     }
                 }
@@ -1026,7 +1176,7 @@ class PlayButtonsController {
     }
 
     findIconExt(baseDir, baseName) {
-        let names = [baseName];
+        const names = [baseName];
         if (baseName.startsWith('previous')) {
             names.push(baseName.replace('previous', 'prev'));
         } else if (baseName.startsWith('prev')) {
@@ -1044,29 +1194,27 @@ class PlayButtonsController {
 
     scanButtonStyles(force = false) {
         if (this.#cachedStyles && !force) return this.#cachedStyles;
-        const styles = [''];
+        const styleSet = new Set(['']);
         const cleanBase = GdiUtils.sanitizePath(this.buttonsBaseDir);
         try {
             if (utils.IsDirectory(cleanBase)) {
-                const subdirs = utils.Glob(`${cleanBase}\\*`, 0);
+                const sep = cleanBase.endsWith('\\') ? '' : '\\';
+                const subdirs = utils.Glob(`${cleanBase}${sep}*`, 0);
                 if (Array.isArray(subdirs)) {
                     for (const s of subdirs) {
+                        if (typeof s !== 'string') continue;
                         const cleanSub = GdiUtils.sanitizePath(s);
-                        const folderName = cleanSub.substring(cleanSub.lastIndexOf('\\') + 1);
+                        const folderName = GdiUtils.basename(cleanSub);
                         if (folderName === '.' || folderName === '..') continue;
-                        if (utils.IsDirectory(cleanSub)) {
-                            const subPath = `${cleanSub}\\`;
-                            if (this.findIconExt(subPath, 'stop') || this.findIconExt(subPath, 'play') ||
-                                this.findIconExt(subPath, 'previous') || this.findIconExt(subPath, 'next')) {
-                                if (!styles.includes(folderName)) styles.push(folderName);
-                            }
+                        if (utils.IsDirectory(cleanSub) && this.#hasAnyButtonIcon(`${cleanSub}\\`)) {
+                            styleSet.add(folderName);
                         }
                     }
                 }
             }
         } catch {}
 
-        styles.sort((a, b) => {
+        const styles = Array.from(styleSet).sort((a, b) => {
             if (a === b) return 0;
             if (a === '') return -1;
             if (b === '') return 1;
@@ -1090,8 +1238,7 @@ class PlayButtonsController {
             return found ? `${styleDir}${found.name}${found.ext}` : '';
         }
         const foundDef = this.findIconExt(this.buttonsBaseDir, targetName);
-        if (foundDef) return `${this.buttonsBaseDir}${foundDef.name}${foundDef.ext}`;
-        return suffix ? '' : `${this.buttonsBaseDir}${baseName}.png`;
+        return foundDef ? `${this.buttonsBaseDir}${foundDef.name}${foundDef.ext}` : '';
     }
 
     initButtons() {
@@ -1117,7 +1264,7 @@ class PlayButtonsController {
         }
         try {
             this.#tooltip = window.CreateTooltip('Segoe UI', this.scale(12));
-            if (this.#tooltip) this.#tooltip.SetMaxWidth(800);
+            if (this.#tooltip) this.#tooltip.SetMaxWidth(this.scale(800));
         } catch {
             this.#tooltip = null;
         }
@@ -1148,7 +1295,10 @@ class PlayButtonsController {
     }
 
     buildLayout(ww, wh) {
+        this.#layoutDirty = false;
         if (ww <= 0 || wh <= 0 || this.#items.length < 4) return;
+        this.#lastSizeW = ww;
+        this.#lastSizeH = wh;
 
         const gap       = this.scale(this.config.paddingGap);
         const borderPad = this.scale(this.config.paddingBorder);
@@ -1225,7 +1375,7 @@ class PlayButtonsController {
     }
 
     invalidateButton(btn) {
-        if (!btn || btn.w <= 0 || btn.h <= 0) return;
+        if (!btn || btn.w <= 0 || btn.h <= 0 || !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
         window.RepaintRect(btn.x, btn.y, btn.w, btn.h);
     }
 
@@ -1240,8 +1390,9 @@ class PlayButtonsController {
             return this.#cachedBezelImages;
         }
         this.#cachedBezelFolder = cleanFolder;
+        const sep = cleanFolder.endsWith('\\') ? '' : '\\';
         try {
-            const all = utils.Glob(`${cleanFolder}\\*.*`);
+            const all = utils.Glob(`${cleanFolder}${sep}*.*`);
             if (!Array.isArray(all)) {
                 this.#cachedBezelImages = [];
                 return this.#cachedBezelImages;
@@ -1261,21 +1412,19 @@ class PlayButtonsController {
     }
 
     listBezelNames(forceReload = false) {
-        return this.getBezelImages(forceReload).map(p => {
-            const name = p.substring(p.lastIndexOf('\\') + 1);
-            return this.#stripBezelExt(name);
-        });
+        return this.getBezelImages(forceReload).map(p => this.#stripBezelExt(GdiUtils.basename(p)));
     }
 
     resolveBezelPath(name) {
+        if (typeof name !== 'string' || !name) return null;
         const folder = this.resolveProfileFolder(this.config.bezelFolder);
-        if (!folder || !name) return null;
+        if (!folder) return null;
         const cachedList = this.getBezelImages(false);
         const lower = name.toLowerCase();
 
         for (let i = 0; i < cachedList.length; i++) {
             const fullPath = cachedList[i];
-            const fileName = fullPath.substring(fullPath.lastIndexOf('\\') + 1);
+            const fileName = GdiUtils.basename(fullPath);
             const baseName = this.#stripBezelExt(fileName);
             if (fileName.toLowerCase() === lower || baseName.toLowerCase() === lower) {
                 return fullPath;
@@ -1293,40 +1442,61 @@ class PlayButtonsController {
         return null;
     }
 
-    loadBezel() {
+    #disposeBezelLayer() {
+        this.#bezelLayerKey = '';
+        if (this.#bezelLayerRawBmp) {
+            try { this.#bezelLayerRawBmp.Dispose(); } catch {}
+            this.#bezelLayerRawBmp = null;
+        }
+        if (this.#bezelLayerBmp) {
+            try { this.#bezelLayerBmp.Dispose(); } catch {}
+            this.#bezelLayerBmp = null;
+        }
+    }
+
+    loadBezel(showMissingToast = false) {
         const bezelToken = ++this.#bezelLoadToken;
+        this.#bezelFailedKey = '';
+        this.#disposeBezelLayer();
+
         if (!this.config.bezelEnabled || !this.config.bezelFile) {
             if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
-            this.#rebuildBezelLayer(window.Width, window.Height);
+            this.requestRepaint();
             return;
         }
 
         const target = this.resolveBezelPath(this.config.bezelFile);
         if (!target) {
             if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
-            this.config.bezelEnabled = false;
-            this.config.bezelFile = '';
-            this.saveBezelConfig();
-            this.#rebuildBezelLayer(window.Width, window.Height);
+            if (showMissingToast) {
+                this.#showNotification(`Bezel not found: ${this.config.bezelFile}`);
+            } else {
+                this.requestRepaint();
+            }
             return;
         }
 
         this.#imgLoader.load(target).then((img) => {
-            if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN || bezelToken !== this.#bezelLoadToken || !this.config.bezelEnabled) {
+            if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE || bezelToken !== this.#bezelLoadToken || !this.config.bezelEnabled) {
                 if (img) { try { img.Dispose(); } catch {} }
                 return;
             }
             if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
+            this.#bezelFailedKey = '';
+            this.#disposeBezelLayer();
+
             if (img && img.Width > 0 && img.Height > 0) {
                 this.#bezelBmp = img;
             } else {
                 if (img) { try { img.Dispose(); } catch {} }
-                this.config.bezelEnabled = false;
-                this.config.bezelFile = '';
-                this.saveBezelConfig();
+                if (showMissingToast) {
+                    this.#showNotification(`Failed to load bezel: ${this.config.bezelFile}`);
+                }
             }
-            this.#rebuildBezelLayer(window.Width, window.Height);
-            window.Repaint();
+            if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+                this.#rebuildBezelLayer(window.Width, window.Height);
+                this.requestRepaint();
+            }
         });
     }
 
@@ -1341,26 +1511,31 @@ class PlayButtonsController {
     }
 
     #rebuildBezelLayer(w, h) {
-        if (this.#bezelLayerRawBmp) {
-            try { this.#bezelLayerRawBmp.Dispose(); } catch {}
-            this.#bezelLayerRawBmp = null;
+        if (!this.config.bezelEnabled || !this.#bezelBmp || w <= 0 || h <= 0) {
+            this.#disposeBezelLayer();
+            return;
         }
-        if (this.#bezelLayerBmp) {
-            try { this.#bezelLayerBmp.Dispose(); } catch {}
-            this.#bezelLayerBmp = null;
-        }
-        if (!this.config.bezelEnabled || !this.#bezelBmp || w <= 0 || h <= 0) return;
+
+        const key = `${this.#bezelLoadToken}:${w}x${h}`;
+        if (this.#bezelLayerBmp && this.#bezelLayerKey === key) return;
+        if (this.#bezelFailedKey === key) return;
+
+        this.#disposeBezelLayer();
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create bezel layer');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create bezel layer');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain bezel graphics');
 
             g.SetInterpolationMode(7);
-            g.DrawImage(this.#bezelBmp, 0, 0, w, h, 0, 0, this.#bezelBmp.Width, this.#bezelBmp.Height);
+            try {
+                g.DrawImage(this.#bezelBmp, 0, 0, w, h, 0, 0, this.#bezelBmp.Width, this.#bezelBmp.Height);
+            } finally {
+                try { g.SetInterpolationMode(0); } catch {}
+            }
         } catch {
             failed = true;
         } finally {
@@ -1372,10 +1547,14 @@ class PlayButtonsController {
 
         if (!failed && bmp) {
             this.#bezelLayerBmp = bmp;
+            this.#bezelLayerKey = key;
+            this.#bezelFailedKey = '';
             bmp = null;
             if (typeof this.#bezelLayerBmp.CreateRawBitmap === 'function') {
                 try { this.#bezelLayerRawBmp = this.#bezelLayerBmp.CreateRawBitmap(); } catch { this.#bezelLayerRawBmp = null; }
             }
+        } else {
+            this.#bezelFailedKey = key;
         }
 
         if (bmp) {
@@ -1410,11 +1589,14 @@ class PlayButtonsController {
             this.config.bezelFile = chosen;
         }
 
-        this.loadBezel();
+        this.loadBezel(true);
         this.saveBezelConfig();
-        this.buildLayout(window.Width, window.Height);
+        if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+            this.buildLayout(window.Width, window.Height);
+        } else {
+            this.#layoutDirty = true;
+        }
         this.#showNotification(`Bezel: ${chosen}`);
-        window.Repaint();
     }
 
     cycleButtonStyle(direction) {
@@ -1433,19 +1615,24 @@ class PlayButtonsController {
 
         const label = selected === '' ? 'Default' : selected;
         this.#showNotification(`Style: ${label}`);
-        window.Repaint();
     }
 
     #showNotification(text) {
-        this.#sliderTarget = null;
+        if (this.#sliderTarget !== null) {
+            this.#sliderTarget = null;
+            this.#flushPendingSave();
+        }
         this.#notifyText = text;
         if (this.#notifyTimeout) window.ClearTimeout(this.#notifyTimeout);
         this.#notifyTimeout = window.SetTimeout(() => {
             this.#notifyText = '';
             this.#notifyTimeout = null;
-            window.Repaint();
+            if (this.#lifecycle === PlayButtonsController.LIFECYCLE.LIVE &&
+                window.IsVisible && window.Width > 0 && window.Height > 0) {
+                this.requestRepaint();
+            }
         }, 1500);
-        window.Repaint();
+        this.requestRepaint();
     }
 
     // ========================================================================================
@@ -1466,13 +1653,8 @@ class PlayButtonsController {
     setSliderTarget(target) {
         if (this.#sliderTarget === target) return;
         this.#sliderTarget = target;
-        if (target === null && this.#saveTimeout) {
-            window.ClearTimeout(this.#saveTimeout);
-            this.#saveTimeout = null;
-            this.saveStyleConfig(this.config.buttonStyle);
-            this.saveBezelConfig();
-        }
-        window.Repaint();
+        if (target === null) this.#flushPendingSave();
+        this.requestRepaint();
     }
 
     #requestSaveSlider() {
@@ -1480,12 +1662,13 @@ class PlayButtonsController {
             window.ClearTimeout(this.#saveTimeout);
             this.#saveTimeout = null;
         }
-        if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN) return;
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
 
         this.#saveTimeout = window.SetTimeout(() => {
             this.#saveTimeout = null;
             if (this.#lifecycle === PlayButtonsController.LIFECYCLE.SHUTDOWN) return;
             this.saveStyleConfig(this.config.buttonStyle);
+            this.#saveCoreProperties();
             this.saveBezelConfig();
         }, 250);
     }
@@ -1493,11 +1676,14 @@ class PlayButtonsController {
     #setSliderValue(target, val) {
         const meta = this.#getSliderMeta(target);
         if (!meta) return;
-        const clamped = SettingsSchema.setField(this.config, meta.key, GdiUtils.clamp(val, meta.min, meta.max));
-        this.config[meta.key] = clamped;
+        SettingsSchema.setField(this.config, meta.key, GdiUtils.clamp(val, meta.min, meta.max), false);
         this.#requestSaveSlider();
-        this.buildLayout(window.Width, window.Height);
-        window.Repaint();
+        if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+            this.buildLayout(window.Width, window.Height);
+            this.requestRepaint();
+        } else {
+            this.#layoutDirty = true;
+        }
     }
 
     onMouseWheel(step) {
@@ -1513,32 +1699,41 @@ class PlayButtonsController {
 
     #drawSliderHud(gr, w, h) {
         const meta = this.#getSliderMeta(this.#sliderTarget);
-        if (!meta) return;
-        const barW = Math.min(this.scale(220), Math.max(this.scale(40), Math.round(w * 0.6)));
-        const barH = Math.max(4, this.scale(6));
-        const bx = Math.floor((w - barW) / 2);
-        const lH = Math.max(16, this.scale(20));
-        const by = Math.min(h - barH - this.scale(2), Math.max(lH + this.scale(2), h - Math.max(16, this.scale(24))));
+        if (!meta || w <= 0 || h <= 0) return;
+
+        const pad2 = this.scale(2);
+        const pad4 = this.scale(4);
+        const pad8 = this.scale(8);
+        const pillPadX = this.scale(10);
+
+        const maxBarW = Math.max(10, w - pillPadX * 2);
+        const barW = Math.min(maxBarW, Math.min(this.scale(220), Math.max(this.scale(40), Math.round(w * 0.6))));
+        const barH = Math.max(3, this.scale(6));
+        const bx = Math.max(0, Math.floor((w - barW) / 2));
+        const lH = Math.max(14, this.scale(20));
+        const by = Math.max(0, Math.min(h - barH - pad2, Math.max(lH + pad2, h - Math.max(16, this.scale(24)))));
         const val = this.config[meta.key];
-        const ratio = meta.max > meta.min ? (val - meta.min) / (meta.max - meta.min) : 0;
+        const ratio = meta.max > meta.min ? GdiUtils.clamp((val - meta.min) / (meta.max - meta.min), 0, 1) : 0;
         const label = `${meta.label}: ${val}${meta.unit}`;
 
-        this.#hudFont ??= gdi.Font('Segoe UI', Math.max(9, this.scale(12)));
-
-        const pillPadX = this.scale(10);
-        const textW = this.#hudFont ? Math.ceil(gr.MeasureString(label, this.#hudFont, 0, 0, w, lH).Width) : barW;
+        const hudFont = this.fonts.get('Segoe UI', Math.max(9, this.scale(12)), 0);
+        const textW = hudFont ? GdiUtils.measureTextWidth(gr, label, hudFont, barW) : barW;
         const pillInnerW = Math.max(barW, textW);
         const pillW = Math.min(w, pillInnerW + pillPadX * 2);
         const pillX = Math.max(0, Math.floor((w - pillW) / 2));
-        const pillY = Math.max(0, by - lH - this.scale(4));
-        const pillH = Math.min(h - pillY, lH + barH + this.scale(8));
-        gr.FillSolidRect(pillX, pillY, pillW, pillH, GdiUtils.RGBA(0, 0, 0, 175));
+        const pillY = Math.max(0, by - lH - pad4);
+        const pillH = Math.min(h - pillY, lH + barH + pad8);
 
+        gr.FillSolidRect(pillX, pillY, pillW, pillH, GdiUtils.RGBA(0, 0, 0, 175));
         gr.FillSolidRect(bx, by, barW, barH, GdiUtils.RGBA(255, 255, 255, 60));
         gr.FillSolidRect(bx, by, Math.floor(barW * ratio), barH, GdiUtils.RGBA(255, 255, 255, 180));
-        if (this.#hudFont) {
+        if (hudFont) {
             gr.SetTextRenderingHint(4);
-            gr.DrawString(label, this.#hudFont, GdiUtils.RGBA(255, 255, 255, 230), 0, by - lH - 2, w, lH, 0x11000000);
+            try {
+                gr.DrawString(label, hudFont, GdiUtils.RGBA(255, 255, 255, 230), 0, Math.max(0, by - lH - pad2), w, lH, 0x11000000);
+            } finally {
+                try { gr.SetTextRenderingHint(0); } catch {}
+            }
         }
     }
 
@@ -1546,6 +1741,10 @@ class PlayButtonsController {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
         if (window.Width <= 0 || window.Height <= 0) {
             this.#wasHidden = true;
+            if (this.#repaintTimer) {
+                window.ClearTimeout(this.#repaintTimer);
+                this.#repaintTimer = null;
+            }
             return;
         }
         this.#wasHidden = false;
@@ -1553,17 +1752,21 @@ class PlayButtonsController {
             this.onFontChanged(true);
             return;
         }
-        this.buildLayout(window.Width, window.Height);
-        this.requestRepaint();
+        if (window.Width !== this.#lastSizeW || window.Height !== this.#lastSizeH) {
+            this.#layoutDirty = true;
+            this.requestRepaint();
+        }
     }
 
     onPaint(gr) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE || !gr || window.Width <= 0 || window.Height <= 0) return;
         if (!window.IsVisible) return;
 
-        if (this.#wasHidden) {
+        if (this.#wasHidden || this.#layoutDirty) {
             this.#wasHidden = false;
-            this.buildLayout(window.Width, window.Height);
+            if (this.#layoutDirty || window.Width !== this.#lastSizeW || window.Height !== this.#lastSizeH) {
+                this.buildLayout(window.Width, window.Height);
+            }
         }
 
         if (this.config.useBgColor) {
@@ -1574,7 +1777,12 @@ class PlayButtonsController {
 
         for (const item of this.#items) item.draw(gr);
 
-        if (this.config.bezelEnabled) {
+        if (this.config.bezelEnabled && this.#bezelBmp) {
+            const bezelKey = `${this.#bezelLoadToken}:${window.Width}x${window.Height}`;
+            if (this.#bezelFailedKey !== bezelKey &&
+                (!this.#bezelLayerBmp || this.#bezelLayerKey !== bezelKey)) {
+                this.#rebuildBezelLayer(window.Width, window.Height);
+            }
             if (this.#bezelLayerRawBmp && typeof gr.GdiAlphaBlend === 'function') {
                 gr.GdiAlphaBlend(this.#bezelLayerRawBmp, 0, 0, window.Width, window.Height, 0, 0, window.Width, window.Height, 255);
             } else if (this.#bezelLayerBmp) {
@@ -1585,22 +1793,30 @@ class PlayButtonsController {
         if (this.#sliderTarget) {
             this.#drawSliderHud(gr, window.Width, window.Height);
         } else if (this.#notifyText) {
-            this.#notifyFont ??= gdi.Font('Segoe UI Semibold', Math.max(8, this.scale(11)), 0);
-            if (this.#notifyFont) {
-                const boxH = Math.max(20, this.scale(24));
-                const measured = Math.ceil(gr.MeasureString(this.#notifyText, this.#notifyFont, 0, 0, 10000, 10000).Width);
-                const boxW = Math.min(window.Width - this.scale(20), Math.max(this.scale(130), measured + this.scale(24)));
-                const bx = Math.floor((window.Width - boxW) / 2);
-                const by = window.Height - Math.max(22, this.scale(30));
+            const notifyFont = this.fonts.get('Segoe UI Semibold', Math.max(8, this.scale(11)), 0);
+            if (notifyFont) {
+                const boxH = Math.min(window.Height, Math.max(20, this.scale(24)));
+                const maxW = Math.max(10, window.Width - this.scale(20));
+                const measured = GdiUtils.measureTextWidth(gr, this.#notifyText, notifyFont, this.scale(130));
+                const boxW = Math.min(maxW, Math.max(this.scale(130), measured + this.scale(24)));
+                const bx = Math.max(0, Math.floor((window.Width - boxW) / 2));
+                const by = Math.max(0, window.Height - Math.max(boxH, this.scale(30)));
                 gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.RGBA(0, 0, 0, 190));
                 gr.SetTextRenderingHint(4);
-                gr.DrawString(this.#notifyText, this.#notifyFont, GdiUtils.RGBA(255, 255, 255, 240), bx, by, boxW, boxH, 0x11000000);
+                try {
+                    gr.DrawString(this.#notifyText, notifyFont, GdiUtils.RGBA(255, 255, 255, 240), bx, by, boxW, boxH, 0x11000000);
+                } finally {
+                    try { gr.SetTextRenderingHint(0); } catch {}
+                }
             }
         }
     }
 
     onMouseMove(mx, my, mask) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+        if (this.#layoutDirty && window.Width > 0 && window.Height > 0) {
+            this.buildLayout(window.Width, window.Height);
+        }
 
         let hit = null;
         for (const item of this.#items) {
@@ -1633,6 +1849,9 @@ class PlayButtonsController {
 
     onMouseDown(mx, my) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+        if (this.#layoutDirty && window.Width > 0 && window.Height > 0) {
+            this.buildLayout(window.Width, window.Height);
+        }
         if (this.#sliderTarget) {
             this.setSliderTarget(null);
             return;
@@ -1651,11 +1870,12 @@ class PlayButtonsController {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
         if (this.#pressed) {
             const btn = this.#pressed;
+            this.#pressed = null;
             if (btn.contains(mx, my) && btn.onClick) {
                 btn.onClick();
             }
+            if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
             btn.state = (this.#hovered === btn) ? 'hover' : 'normal';
-            this.#pressed = null;
             this.invalidateButton(btn);
         }
     }
@@ -1680,9 +1900,7 @@ class PlayButtonsController {
 
     onFocus(isFocused) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
-        if (isFocused) {
-            window.Repaint();
-        }
+        if (isFocused) this.requestRepaint();
     }
 
     onKeyDown(vkey) {
@@ -1706,28 +1924,34 @@ class PlayButtonsController {
 
     onColoursChanged() {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
-        for (const item of this.#items) item.invalidateScaledCache();
-        this.buildLayout(window.Width, window.Height);
-        window.Repaint();
+        if (!this.config.useBgColor && !this.config.useTint) {
+            for (const item of this.#items) {
+                if (item.usesFallback) item.invalidateScaledCache();
+            }
+        }
+        if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+            this.buildLayout(window.Width, window.Height);
+            this.requestRepaint();
+        } else {
+            this.#layoutDirty = true;
+        }
     }
 
     onFontChanged(deferRepaint = false) {
         if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
-        GdiUtils.refreshDpi();
-        if (this.#notifyFont?.Dispose) {
-            try { this.#notifyFont.Dispose(); } catch {}
-        }
-        this.#notifyFont = null;
-        if (this.#hudFont?.Dispose) {
-            try { this.#hudFont.Dispose(); } catch {}
-        }
-        this.#hudFont = null;
+        const dpiChanged = GdiUtils.refreshDpi();
         this.fonts.clear();
-        for (const item of this.#items) item.invalidateScaledCache();
+        for (const item of this.#items) {
+            if (dpiChanged || item.usesFallback) item.invalidateScaledCache();
+        }
         this.initTooltip();
-        this.buildLayout(window.Width, window.Height);
-        if (deferRepaint) this.requestRepaint();
-        else window.Repaint();
+        if (deferRepaint || !window.IsVisible || window.Width <= 0 || window.Height <= 0) {
+            this.#layoutDirty = true;
+            this.requestRepaint();
+        } else {
+            this.buildLayout(window.Width, window.Height);
+            this.requestRepaint();
+        }
     }
 
     loadPreset(slot) {
@@ -1739,6 +1963,7 @@ class PlayButtonsController {
             const src = (parsed && parsed.config) ? parsed.config : parsed;
             if (!src || typeof src !== 'object') return;
 
+            this.#flushPendingSave();
             const prevBezelFolder = this.config.bezelFolder;
             this.saveStyleConfig(this.config.buttonStyle);
 
@@ -1747,8 +1972,8 @@ class PlayButtonsController {
                 const validatedStyle = this.validateStyle(src.buttonStyle);
                 SettingsSchema.setField(this.config, 'buttonStyle', validatedStyle);
             }
-            SettingsSchema.applyGroup(this.config, src, 'style');
-            SettingsSchema.applyGroup(this.config, src, 'bezel');
+            SettingsSchema.applyGroup(this.config, src, 'style', true);
+            SettingsSchema.applyGroup(this.config, src, 'bezel', true);
 
             if (!this.config.bezelFolder || !utils.IsDirectory(this.resolveProfileFolder(this.config.bezelFolder))) {
                 this.config.bezelFolder = prevBezelFolder || PlayButtonsController.DEFAULTS.bezelFolder;
@@ -1759,16 +1984,20 @@ class PlayButtonsController {
             this.#saveCoreProperties();
             this.saveStyleConfig(this.config.buttonStyle);
             this.saveBezelConfig();
-            this.loadBezel();
+            this.loadBezel(true);
             this.reloadAssets();
-            for (const item of this.#items) item.invalidateScaledCache();
-            this.buildLayout(window.Width, window.Height);
+            if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+                this.buildLayout(window.Width, window.Height);
+            } else {
+                this.#layoutDirty = true;
+            }
             this.#showNotification(`Loaded Preset ${slot}`);
         } catch {}
     }
 
     savePreset(slot) {
         if (slot < 1 || slot > 3) return;
+        this.#flushPendingSave();
         const payload = {
             version: 1,
             config: {
@@ -1785,6 +2014,7 @@ class PlayButtonsController {
     // CONTEXT MENU (DECLARATIVE MENU BUILDER)
     // ========================================================================================
     showContextMenu(x, y) {
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return false;
         if (this.#sliderTarget) {
             this.setSliderTarget(null);
         }
@@ -1793,9 +2023,12 @@ class PlayButtonsController {
         const m = new MenuBuilder();
         let dirty = false;
 
-        const commitStyle = (reload = false) => {
-            if (reload) this.reloadAssets();
-            for (const item of this.#items) item.invalidateScaledCache();
+        const commitStyle = (reload = false, invalidateScaled = false) => {
+            if (reload) {
+                this.reloadAssets();
+            } else if (invalidateScaled) {
+                for (const item of this.#items) item.invalidateScaledCache();
+            }
             this.saveStyleConfig(cfg.buttonStyle);
             dirty = true;
         };
@@ -1820,13 +2053,13 @@ class PlayButtonsController {
             viewM.addItem('Maintain Aspect Ratio', () => {
                 if (cfg.stretchFill) {
                     SettingsSchema.setField(cfg, 'stretchFill', false);
-                    commitStyle();
+                    commitStyle(false, true);
                 }
             }, { radio: !cfg.stretchFill });
             viewM.addItem('Stretch to Fill Panel (Full Area)', () => {
                 if (!cfg.stretchFill) {
                     SettingsSchema.setField(cfg, 'stretchFill', true);
-                    commitStyle();
+                    commitStyle(false, true);
                 }
             }, { radio: cfg.stretchFill });
 
@@ -1862,7 +2095,7 @@ class PlayButtonsController {
                 stylesList.forEach((styleName) => {
                     const label = styleName === '' ? (hasRootIcons ? 'Default (Root Folder)' : 'Default') : styleName;
                     sty.addItem(label, () => {
-                        if (this.#switchStylePack(styleName)) window.Repaint();
+                        if (this.#switchStylePack(styleName)) this.requestRepaint();
                     }, { radio: styleName === cfg.buttonStyle });
                 });
                 if (stylesList.length <= 1) {
@@ -1897,13 +2130,17 @@ class PlayButtonsController {
                 s.addSeparator();
                 s.addItem(`Custom (${cfg.btnSize}px)...`, () => {
                     const val = GdiUtils.prompt('Enter button size (16-512 pixels):', 'Custom Size', cfg.btnSize);
-                    if (val !== null && val.trim() !== '') {
-                        const parsed = parseInt(val, 10);
-                        if (!Number.isNaN(parsed)) {
-                            const newSize = GdiUtils.clamp(parsed, 16, 512);
-                            if (newSize !== cfg.btnSize) {
-                                SettingsSchema.setField(cfg, 'btnSize', newSize);
-                                commitStyle();
+                    if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+                    if (val !== null) {
+                        const trimmed = val.trim();
+                        if (trimmed !== '') {
+                            const parsed = Number(trimmed);
+                            if (Number.isFinite(parsed)) {
+                                const newSize = GdiUtils.clamp(Math.round(parsed), 16, 512);
+                                if (newSize !== cfg.btnSize) {
+                                    SettingsSchema.setField(cfg, 'btnSize', newSize);
+                                    commitStyle();
+                                }
                             }
                         }
                     }
@@ -1912,17 +2149,18 @@ class PlayButtonsController {
 
             appearM.addSeparator();
 
-            appearM.addSubMenu('Colours && Tint', (col) => {
+            appearM.addSubMenu('Colours & Tint', (col) => {
                 const pickColor = (key) => {
                     let picked = null;
                     try {
                         picked = utils.ColourPicker(window.ID, cfg[key]);
                     } catch { return; }
+                    if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
                     if (picked !== null && picked !== undefined && picked !== -1) {
                         const next = (picked | 0xFF000000) >>> 0;
                         if (next !== cfg[key]) {
                             SettingsSchema.setField(cfg, key, next);
-                            commitStyle(key !== 'bgColor');
+                            commitStyle(key !== 'bgColor', key === 'bgColor');
                         }
                     }
                 };
@@ -1937,7 +2175,7 @@ class PlayButtonsController {
                 col.addSeparator();
                 col.addItem('Enable Background Colour', () => {
                     SettingsSchema.setField(cfg, 'useBgColor', !cfg.useBgColor);
-                    commitStyle();
+                    commitStyle(false, true);
                 }, { checked: cfg.useBgColor });
                 col.addItem('Set Background Color...', () => pickColor('bgColor'), { disabled: !cfg.useBgColor });
             });
@@ -1955,25 +2193,27 @@ class PlayButtonsController {
                         if (cfg.bezelEnabled && !cfg.bezelFile && bezelNamesList.length > 0) {
                             cfg.bezelFile = bezelNamesList[0];
                         }
-                        this.loadBezel();
+                        this.loadBezel(true);
                         this.saveBezelConfig();
                         dirty = true;
                     }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile), disabled: !cfg.bezelFile && bezelNamesList.length === 0 });
                     bez.addSeparator();
 
                     bez.addItem('None (No Bezel)', () => {
-                        cfg.bezelEnabled = false;
-                        cfg.bezelFile = '';
-                        this.loadBezel();
-                        this.saveBezelConfig();
-                        dirty = true;
+                        if (cfg.bezelEnabled || cfg.bezelFile) {
+                            cfg.bezelEnabled = false;
+                            cfg.bezelFile = '';
+                            this.loadBezel();
+                            this.saveBezelConfig();
+                            dirty = true;
+                        }
                     }, { radio: selIdx === -1 });
 
                     bezelNamesList.forEach((name, bi) => {
                         bez.addItem(name, () => {
                             cfg.bezelEnabled = true;
                             cfg.bezelFile = name;
-                            this.loadBezel();
+                            this.loadBezel(true);
                             this.saveBezelConfig();
                             dirty = true;
                         }, { radio: selIdx === bi });
@@ -1982,23 +2222,26 @@ class PlayButtonsController {
                     bez.addSeparator();
                     bez.addItem('Set Bezel Folder...', () => {
                         const f = GdiUtils.prompt('Enter folder path containing bezel/overlay images:', 'Set Bezel Folder', cfg.bezelFolder);
-                        if (f) {
+                        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+                        if (f !== null) {
                             const cleaned = GdiUtils.sanitizePath(f);
                             const resolved = this.resolveProfileFolder(cleaned);
                             if (resolved && utils.IsDirectory(resolved)) {
                                 cfg.bezelFolder = cleaned;
                                 this.#cachedBezelImages = null;
                                 this.#cachedBezelFolder = null;
-                                this.loadBezel();
+                                this.loadBezel(true);
                                 this.saveBezelConfig();
                                 dirty = true;
+                            } else if (cleaned) {
+                                this.#showNotification('Bezel folder not found');
                             }
                         }
                     });
                     bez.addItem('Reload Bezel List', () => {
                         this.#cachedBezelImages = null;
                         this.#cachedBezelFolder = null;
-                        this.loadBezel();
+                        this.loadBezel(true);
                         dirty = true;
                     });
                 });
@@ -2035,21 +2278,24 @@ class PlayButtonsController {
         // 9. Maintenance
         m.addSubMenu('Maintenance', (maintM) => {
             maintM.addItem('Reset Current Style to Defaults', () => {
-                SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style');
+                this.#flushPendingSave();
+                SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style', true);
                 this.#saveCoreProperties();
                 commitStyle(true);
             });
-            maintM.addItem('Factory Reset (All Styles && Overlays)...', () => {
+            maintM.addItem('Factory Reset (All Styles & Overlays)...', () => {
                 const confirm = GdiUtils.prompt('Type YES to perform a factory reset (resets all styles, button sets, presets, and overlays):', 'Confirm Factory Reset', '');
-                if (confirm?.toUpperCase() === 'YES') {
+                if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return;
+                if (confirm?.trim().toUpperCase() === 'YES') {
+                    this.#flushPendingSave();
                     const allStyles = this.scanButtonStyles(true);
                     for (const st of allStyles) window.SetProperty(this.#styleConfigKey(st), null);
                     window.SetProperty(this.#styleConfigKey(''), null);
                     for (let p = 1; p <= 3; p++) window.SetProperty(`Buttons: Preset${p}`, null);
 
                     SettingsSchema.setField(cfg, 'buttonStyle', PlayButtonsController.DEFAULTS.buttonStyle);
-                    SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style');
-                    SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'bezel');
+                    SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'style', true);
+                    SettingsSchema.applyGroup(cfg, PlayButtonsController.DEFAULTS, 'bezel', true);
                     this.#saveCoreProperties();
                     this.#cachedBezelImages = null;
                     this.#cachedBezelFolder = null;
@@ -2063,9 +2309,15 @@ class PlayButtonsController {
 
         m.track(x, y);
 
+        if (this.#lifecycle !== PlayButtonsController.LIFECYCLE.LIVE) return true;
+
         if (dirty) {
-            this.buildLayout(window.Width, window.Height);
-            window.Repaint();
+            if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+                this.buildLayout(window.Width, window.Height);
+                this.requestRepaint();
+            } else {
+                this.#layoutDirty = true;
+            }
         }
         return true;
     }
@@ -2087,27 +2339,20 @@ class PlayButtonsController {
             window.ClearTimeout(this.#notifyTimeout);
             this.#notifyTimeout = null;
         }
-        if (this.#saveTimeout) {
-            window.ClearTimeout(this.#saveTimeout);
-            this.#saveTimeout = null;
-            this.saveStyleConfig(this.config.buttonStyle);
-            this.saveBezelConfig();
-        }
+        this.#flushPendingSave();
         this.clearButtons();
-        if (this.#bezelBmp)         { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
-        if (this.#bezelLayerRawBmp) { try { this.#bezelLayerRawBmp.Dispose(); } catch {} this.#bezelLayerRawBmp = null; }
-        if (this.#bezelLayerBmp)    { try { this.#bezelLayerBmp.Dispose(); } catch {} this.#bezelLayerBmp = null; }
+        if (this.#bezelBmp) { try { this.#bezelBmp.Dispose(); } catch {} this.#bezelBmp = null; }
+        this.#disposeBezelLayer();
+        this.#bezelFailedKey = '';
         this.fonts.clear();
-        if (this.#notifyFont?.Dispose) {
-            try { this.#notifyFont.Dispose(); } catch {}
-        }
-        this.#notifyFont = null;
-        if (this.#hudFont?.Dispose) {
-            try { this.#hudFont.Dispose(); } catch {}
-        }
-        this.#hudFont = null;
         this.#cachedBezelImages = null;
+        this.#cachedBezelFolder = null;
         this.#cachedStyles = null;
+        this.#sliderTarget = null;
+        this.#notifyText = '';
+        this.#lastPlayingState = null;
+        this.#lastSizeW = 0;
+        this.#lastSizeH = 0;
     }
 }
 
@@ -2185,12 +2430,13 @@ function on_load_image_done(cookie, image, image_path) {
 }
 
 function on_mouse_rbtn_up(x, y, mask) {
+    if (!app?.isLive) return false;
     if (mask & 4) return false;
     return app.showContextMenu(x, y);
 }
 
 function on_script_unload() {
-    app.dispose();
+    if (app && typeof app.dispose === 'function') app.dispose();
 }
 
 // Initialize Controller
