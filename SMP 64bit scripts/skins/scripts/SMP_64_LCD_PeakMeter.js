@@ -1,7 +1,7 @@
 'use strict';
 
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Peakmeter V3.3 ======- \\
+		     // -======= SMP 64bit Peakmeter V3.4 ======- \\
 		    // -===== Peakmeter + Spectrum Analyzer ======- \\
  
     // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('SMP 64bit LCD Peak Meter VFX', { 
     author: 'L.E.D.', 
-    version: '3.3', 
+    version: '3.4', 
     features: { grab_focus: true } 
 });
 
@@ -32,7 +32,7 @@ const HAS_AUDIO_CHUNK = typeof fb.GetAudioChunk === 'function';
 // ============================================================================================
 class MeterConstants {
     static SCRIPT_NAME = 'LCD Peak Meter VFX';
-    static VERSION     = '3.3';
+    static VERSION     = '3.4';
 
     static LIFECYCLE = { BOOT: 0, INIT: 1, LIVE: 2, SHUTDOWN: 3 };
 
@@ -345,6 +345,12 @@ class GdiUtils {
         );
     }
 
+    static basename(path) {
+        const s = String(path || '');
+        const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+        return idx === -1 ? s : s.substring(idx + 1);
+    }
+
     static sanitizePath(str) {
         if (!str || typeof str !== 'string') return '';
         const clean = str.replace(/^["']+|["']+$/g, '').trim();
@@ -389,6 +395,23 @@ class GdiUtils {
         } catch {
             return null;
         }
+    }
+
+    static measureTextWidth(gr, text, font, fallbackW = 0) {
+        if (!gr || !font) return fallbackW;
+        const s = String(text ?? '');
+        if (!s) return 0;
+        if (typeof gr.CalcTextWidth === 'function') {
+            try {
+                const w = gr.CalcTextWidth(s, font);
+                if (Number.isFinite(w) && w >= 0) return Math.ceil(w);
+            } catch {}
+        }
+        try {
+            const info = gr.MeasureString(s, font, 0, 0, 10000, 10000);
+            if (info && Number.isFinite(info.Width) && info.Width >= 0) return Math.ceil(info.Width);
+        } catch {}
+        return fallbackW;
     }
 
     static to2DPoints(pts) {
@@ -565,6 +588,7 @@ function buildGradientColourStrip(theme, span, onAlpha, style) {
 class GradientStripCache {
     #map = new Map();
     #bmpMap = new Map();
+    #failedBmpKeys = new Set();
 
     get(theme, span, onAlpha, style) {
         const sig = `${theme.active}|${theme.text}|${theme.warning}|${theme.subPeak}|${span}|${onAlpha}|${style}`;
@@ -581,8 +605,10 @@ class GradientStripCache {
     }
 
     getBitmap(theme, span, onAlpha, style, isVertical) {
+        if (span <= 0) return null;
         const sig = `${theme.active}|${theme.text}|${theme.warning}|${theme.subPeak}|${span}|${onAlpha}|${style}|${isVertical ? 'V' : 'H'}`;
         if (this.#bmpMap.has(sig)) return this.#bmpMap.get(sig);
+        if (this.#failedBmpKeys.has(sig)) return null;
 
         const strip = this.get(theme, span, onAlpha, style);
         const w = isVertical ? 1 : span;
@@ -591,7 +617,7 @@ class GradientStripCache {
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create gradient strip bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create gradient strip bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain gradient strip graphics');
@@ -630,6 +656,7 @@ class GradientStripCache {
         if (bmp) {
             try { bmp.Dispose(); } catch {}
         }
+        this.#failedBmpKeys.add(sig);
         return null;
     }
 
@@ -638,6 +665,7 @@ class GradientStripCache {
             try { bmp?.Dispose(); } catch {}
         }
         this.#bmpMap.clear();
+        this.#failedBmpKeys.clear();
         this.#map.clear();
     }
 }
@@ -645,20 +673,25 @@ class GradientStripCache {
 // 2D Pre-Rendered Foreground Texture for Peak Channels (1-Blit Slicing + RawBitmap)
 class MeterForegroundCache {
     #key = '';
+    #failedKey = '';
     #bmp = null;
     #rawBmp = null;
 
     get(chW, chH, vertical, theme, flatMode, flatGradient, onOpacity, gradCache, geometry, minDb) {
+        if (chW <= 0 || chH <= 0) return { bmp: null, rawBmp: null };
         const floor = minDb ?? geometry.minDb ?? MeterConstants.MIN_DB;
-        const key = `${chW}|${chH}|${vertical ? 'V' : 'H'}|${theme.name}|${flatMode ? 1 : 0}|${flatGradient}|${onOpacity}|${geometry.segmentCount}|${geometry.extraSegments || 0}|${floor}`;
+        const key = `${chW}|${chH}|${vertical ? 'V' : 'H'}|${theme.name}|${theme.active}|${theme.subPeak}|${theme.warning}|${theme.text}|${flatMode ? 1 : 0}|${flatGradient}|${onOpacity}|${geometry.segmentCount}|${geometry.extraSegments || 0}|${floor}`;
         if (key === this.#key && this.#bmp) {
             return { bmp: this.#bmp, rawBmp: this.#rawBmp };
+        }
+        if (key === this.#failedKey) {
+            return { bmp: null, rawBmp: null };
         }
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(chW, chH);
-            if (!bmp) throw new Error('Unable to create meter foreground bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create meter foreground bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain meter foreground graphics');
@@ -674,15 +707,16 @@ class MeterForegroundCache {
                     const warnCol   = GdiUtils.withAlpha(theme.warning, onAlpha);
 
                     if (vertical) {
+                        const clampedSub = Math.min(subDist, Math.max(0, chH - warnDist));
                         g.FillSolidRect(0, 0, chW, warnDist, warnCol);
-                        g.FillSolidRect(0, warnDist, chW, subDist, subCol);
-                        g.FillSolidRect(0, warnDist + subDist, chW, chH - (warnDist + subDist), activeCol);
+                        g.FillSolidRect(0, warnDist, chW, clampedSub, subCol);
+                        g.FillSolidRect(0, warnDist + clampedSub, chW, Math.max(0, chH - (warnDist + clampedSub)), activeCol);
                     } else {
-                        const warnX = chW - warnDist;
-                        const subX  = warnX - subDist;
+                        const warnX = Math.max(0, chW - warnDist);
+                        const subX  = Math.max(0, warnX - subDist);
                         g.FillSolidRect(0, 0, subX, chH, activeCol);
-                        g.FillSolidRect(subX, 0, subDist, chH, subCol);
-                        g.FillSolidRect(warnX, 0, warnDist, chH, warnCol);
+                        g.FillSolidRect(subX, 0, Math.max(0, warnX - subX), chH, subCol);
+                        g.FillSolidRect(warnX, 0, Math.max(0, chW - warnX), chH, warnCol);
                     }
                 } else if (flatGradient === MeterConstants.GRADIENT_STYLE_CROSS_BLEND || 
                            flatGradient === MeterConstants.GRADIENT_STYLE_CROSS_VARIANT || 
@@ -741,6 +775,7 @@ class MeterForegroundCache {
             this.dispose();
             this.#bmp = bmp;
             this.#key = key;
+            this.#failedKey = '';
             bmp = null;
             if (typeof this.#bmp.CreateRawBitmap === 'function') {
                 try { this.#rawBmp = this.#bmp.CreateRawBitmap(); } catch { this.#rawBmp = null; }
@@ -751,6 +786,7 @@ class MeterForegroundCache {
         if (bmp) {
             try { bmp.Dispose(); } catch {}
         }
+        this.#failedKey = key;
         return { bmp: null, rawBmp: null };
     }
 
@@ -764,29 +800,35 @@ class MeterForegroundCache {
             this.#bmp = null;
         }
         this.#key = '';
+        this.#failedKey = '';
     }
 }
 
 // 2D Pre-Rendered Spectrum Bar Texture (1-Blit Slicing + RawBitmap for Spectrum)
 class SpectrumForegroundCache {
     #key = '';
+    #failedKey = '';
     #bmp = null;
     #rawBmp = null;
     #segOffsets = null;
     #effSegs = 0;
 
     get(barW, barH, vertical, theme, flatMode, flatGradient, onOpacity, gradCache, segmentCount) {
+        if (barW <= 0 || barH <= 0) return { bmp: null, rawBmp: null, segOffsets: null, effSegs: 0 };
         const effSegs = flatMode ? segmentCount : getEffectiveSpectrumSegments(vertical ? barH : barW, segmentCount);
-        const key = `${barW}|${barH}|${vertical ? 'V' : 'H'}|${theme.name}|${flatMode ? 1 : 0}|${flatGradient}|${onOpacity}|${effSegs}`;
+        const key = `${barW}|${barH}|${vertical ? 'V' : 'H'}|${theme.name}|${theme.active}|${theme.subPeak}|${theme.warning}|${theme.text}|${flatMode ? 1 : 0}|${flatGradient}|${onOpacity}|${effSegs}`;
         if (key === this.#key && this.#bmp) {
             return { bmp: this.#bmp, rawBmp: this.#rawBmp, segOffsets: this.#segOffsets, effSegs: this.#effSegs };
+        }
+        if (key === this.#failedKey) {
+            return { bmp: null, rawBmp: null, segOffsets: null, effSegs: 0 };
         }
 
         let bmp = null, g = null, failed = false;
         let nextOffsets = null;
         try {
             bmp = gdi.CreateImage(barW, barH);
-            if (!bmp) throw new Error('Unable to create spectrum foreground bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create spectrum foreground bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain spectrum foreground graphics');
@@ -802,15 +844,16 @@ class SpectrumForegroundCache {
                     const warnCol   = GdiUtils.withAlpha(theme.warning, onAlpha);
 
                     if (vertical) {
+                        const clampedSub = Math.min(subDist, Math.max(0, barH - warnDist));
                         g.FillSolidRect(0, 0, barW, warnDist, warnCol);
-                        g.FillSolidRect(0, warnDist, barW, subDist, subCol);
-                        g.FillSolidRect(0, warnDist + subDist, barW, barH - (warnDist + subDist), activeCol);
+                        g.FillSolidRect(0, warnDist, barW, clampedSub, subCol);
+                        g.FillSolidRect(0, warnDist + clampedSub, barW, Math.max(0, barH - (warnDist + clampedSub)), activeCol);
                     } else {
-                        const warnX = barW - warnDist;
-                        const subX  = warnX - subDist;
+                        const warnX = Math.max(0, barW - warnDist);
+                        const subX  = Math.max(0, warnX - subDist);
                         g.FillSolidRect(0, 0, subX, barH, activeCol);
-                        g.FillSolidRect(subX, 0, subDist, barH, subCol);
-                        g.FillSolidRect(warnX, 0, warnDist, barH, warnCol);
+                        g.FillSolidRect(subX, 0, Math.max(0, warnX - subX), barH, subCol);
+                        g.FillSolidRect(warnX, 0, Math.max(0, barW - warnX), barH, warnCol);
                     }
                 } else if (flatGradient === MeterConstants.GRADIENT_STYLE_CROSS_BLEND || 
                            flatGradient === MeterConstants.GRADIENT_STYLE_CROSS_VARIANT || 
@@ -886,6 +929,7 @@ class SpectrumForegroundCache {
             this.#segOffsets = nextOffsets;
             this.#effSegs = effSegs;
             this.#key = key;
+            this.#failedKey = '';
             bmp = null;
             if (typeof this.#bmp.CreateRawBitmap === 'function') {
                 try { this.#rawBmp = this.#bmp.CreateRawBitmap(); } catch { this.#rawBmp = null; }
@@ -896,6 +940,7 @@ class SpectrumForegroundCache {
         if (bmp) {
             try { bmp.Dispose(); } catch {}
         }
+        this.#failedKey = key;
         return { bmp: null, rawBmp: null, segOffsets: null, effSegs: 0 };
     }
 
@@ -911,6 +956,7 @@ class SpectrumForegroundCache {
         this.#segOffsets = null;
         this.#effSegs = 0;
         this.#key = '';
+        this.#failedKey = '';
     }
 }
 
@@ -2082,7 +2128,7 @@ class ReflectionRenderer {
         let stripFailed = false;
         try {
             reflStrip = gdi.CreateImage(8, reflH);
-            if (!reflStrip) throw new Error('Unable to create reflection strip');
+            if (!reflStrip || reflStrip.Width <= 0 || reflStrip.Height <= 0) throw new Error('Unable to create reflection strip');
 
             rg = reflStrip.GetGraphics();
             if (!rg) throw new Error('Unable to obtain reflection graphics');
@@ -2202,6 +2248,7 @@ class CrtOverlayEngine {
     #crtLayerBmp = null;
     #crtRawBmp   = null;
     #key         = '';
+    #failedKey   = '';
 
     static getPhosphor(config) {
         if (!config?.crtMode) return null;
@@ -2269,6 +2316,7 @@ class CrtOverlayEngine {
     }
 
     invalidate() {
+        this.#failedKey = '';
         this.#disposeLayer();
     }
 
@@ -2282,6 +2330,7 @@ class CrtOverlayEngine {
 
     rebuildLayer(w, h, config) {
         if (!config?.crtMode || w <= 0 || h <= 0) {
+            this.#failedKey = '';
             this.#disposeLayer();
             return;
         }
@@ -2302,6 +2351,7 @@ class CrtOverlayEngine {
 
         const key = `${w}|${h}|${dpi}|${phosphor}|${scanOn ? 1 : 0}|${scanLvl}|${maskType}|${bezelType}|${bezelSize}|${curvPct}|${vigLvl}|${glareOn ? 1 : 0}|${glowPct}`;
         if ((this.#crtRawBmp || this.#crtLayerBmp) && this.#key === key) return;
+        if (this.#failedKey === key) return;
 
         this.#disposeLayer();
 
@@ -2321,7 +2371,7 @@ class CrtOverlayEngine {
         let failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create CRT layer');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create CRT layer');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain CRT graphics');
@@ -2357,7 +2407,7 @@ class CrtOverlayEngine {
 
                 if (maskAlpha > 0 || (scanOn && scanBow <= 0)) {
                     tile = gdi.CreateImage(tileW, tileH);
-                    if (!tile) throw new Error('Unable to create CRT tile');
+                    if (!tile || tile.Width <= 0 || tile.Height <= 0) throw new Error('Unable to create CRT tile');
                     const tg = tile.GetGraphics();
                     if (!tg) throw new Error('Unable to obtain CRT tile graphics');
                     try {
@@ -2427,7 +2477,7 @@ class CrtOverlayEngine {
                 if (scanOn && scanBow > 0 && screenW > 4 && screenH > 4) {
                     const stripW = 8;
                     scanStrip = gdi.CreateImage(stripW, screenH);
-                    if (!scanStrip) throw new Error('Unable to create CRT scan strip');
+                    if (!scanStrip || scanStrip.Width <= 0 || scanStrip.Height <= 0) throw new Error('Unable to create CRT scan strip');
                     const sg = scanStrip.GetGraphics();
                     if (!sg) throw new Error('Unable to obtain CRT scan strip graphics');
                     try {
@@ -2459,7 +2509,7 @@ class CrtOverlayEngine {
                     const aInner = Math.round((isMono ? 22 : 12) * glowNorm);
                     if (aOuter > 0 || aInner > 0) {
                         bloom = gdi.CreateImage(bw, bh);
-                        if (!bloom) throw new Error('Unable to create CRT bloom');
+                        if (!bloom || bloom.Width <= 0 || bloom.Height <= 0) throw new Error('Unable to create CRT bloom');
                         const bg = bloom.GetGraphics();
                         if (!bg) throw new Error('Unable to obtain CRT bloom graphics');
                         try {
@@ -2490,7 +2540,7 @@ class CrtOverlayEngine {
                     const [padX, padY, vRad, blurR, vigAlpha] = vigPresets[vigLvl];
 
                     vig = gdi.CreateImage(vw, vh);
-                    if (!vig) throw new Error('Unable to create CRT vignette');
+                    if (!vig || vig.Width <= 0 || vig.Height <= 0) throw new Error('Unable to create CRT vignette');
                     const vg = vig.GetGraphics();
                     if (!vg) throw new Error('Unable to obtain CRT vignette graphics');
                     try {
@@ -2500,7 +2550,7 @@ class CrtOverlayEngine {
                     }
 
                     vigMask = gdi.CreateImage(vw, vh);
-                    if (!vigMask) throw new Error('Unable to create CRT vignette mask');
+                    if (!vigMask || vigMask.Width <= 0 || vigMask.Height <= 0) throw new Error('Unable to create CRT vignette mask');
                     const vmg = vigMask.GetGraphics();
                     if (!vmg) throw new Error('Unable to obtain CRT vignette mask graphics');
                     try {
@@ -2574,7 +2624,10 @@ class CrtOverlayEngine {
 
                     frameBmp = gdi.CreateImage(w, h);
                     maskBmp  = gdi.CreateImage(w, h);
-                    if (!frameBmp || !maskBmp) throw new Error('Unable to create CRT bezel buffers');
+                    if (!frameBmp || frameBmp.Width <= 0 || frameBmp.Height <= 0 ||
+                        !maskBmp  || maskBmp.Width  <= 0 || maskBmp.Height  <= 0) {
+                        throw new Error('Unable to create CRT bezel buffers');
+                    }
 
                     const fg = frameBmp.GetGraphics();
                     if (!fg) throw new Error('Unable to obtain CRT bezel graphics');
@@ -2633,10 +2686,10 @@ class CrtOverlayEngine {
                     }
                     g.SetSmoothingMode(0);
                 }
-
-                g.SetInterpolationMode(0);
             } finally {
                 if (g && bmp) {
+                    try { g.SetInterpolationMode(0); } catch {}
+                    try { g.SetSmoothingMode(0); } catch {}
                     try {
                         bmp.ReleaseGraphics(g);
                     } catch {
@@ -2648,6 +2701,7 @@ class CrtOverlayEngine {
 
             if (failed) {
                 this.#disposeLayer();
+                this.#failedKey = key;
                 return;
             }
 
@@ -2657,8 +2711,10 @@ class CrtOverlayEngine {
                 try { this.#crtRawBmp = this.#crtLayerBmp.CreateRawBitmap(); } catch {}
             }
             this.#key = key;
+            this.#failedKey = '';
         } catch {
             this.#disposeLayer();
+            this.#failedKey = key;
         } finally {
             if (bmp       && typeof bmp.Dispose       === 'function') { try { bmp.Dispose();       } catch {} }
             if (tile      && typeof tile.Dispose      === 'function') { try { tile.Dispose();      } catch {} }
@@ -2692,6 +2748,7 @@ class CrtOverlayEngine {
     }
 
     dispose() {
+        this.#failedKey = '';
         this.#disposeLayer();
     }
 }
@@ -2705,7 +2762,7 @@ class ProceduralBezelEngine {
         '19" Studio Rackmount',
         'CNC Aluminum',
         'Smoked Glass Slab',
-        'Cyber Chamfer (45°)',
+        'Cyber Chamfer (45\u00B0)',
         'Carbon Fibre',
         'OLED Hairline',
         'Broadcast Monitor (PVM)',
@@ -2744,10 +2801,12 @@ class ProceduralBezelEngine {
         { name: 'Pure White',     color: GdiUtils.RGB(245, 248, 255) }
     ];
 
-    #layerBmp = null;
-    #rawBmp   = null;
-    #texTiles = new Map();
-    #key      = '';
+    #layerBmp  = null;
+    #rawBmp    = null;
+    #texTiles  = new Map();
+    #texFailed = new Set();
+    #key       = '';
+    #failedKey = '';
 
     static getInsets(config) {
         const mode = GdiUtils.clamp(config?.procBezelMode | 0, 0, ProceduralBezelEngine.PRESET_NAMES.length - 1);
@@ -2784,6 +2843,7 @@ class ProceduralBezelEngine {
     #getTextureTile(kind, param = 0) {
         const key = `${kind}|${param}`;
         if (this.#texTiles.has(key)) return this.#texTiles.get(key);
+        if (this.#texFailed.has(key)) return null;
 
         let img = null;
         let g = null;
@@ -2792,14 +2852,19 @@ class ProceduralBezelEngine {
         try {
             if (kind === 'carbon') {
                 const c = Math.max(3, param | 0);
-                const n = c * 2;
+                const cell = c * 2;
+                const n = Math.max(cell, Math.floor(64 / cell) * cell);
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create carbon tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain carbon graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 for (let y = 0; y < n; y++) {
+                    const cy = y % cell;
                     for (let x = 0; x < n; x++) {
-                        const warp = ((x < c) === (y < c));
-                        const u = warp ? (x % c) : (y % c);
+                        const cx = x % cell;
+                        const warp = ((cx < c) === (cy < c));
+                        const u = (warp ? cx : cy) % c;
                         const v = Math.sin(((u + 0.5) / c) * Math.PI);
                         const hi = Math.round(v * 38), lo = Math.round((1 - v) * 65);
                         if (lo > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.RGBA(0, 0, 0, lo));
@@ -2809,7 +2874,9 @@ class ProceduralBezelEngine {
             } else if (kind === 'brushed' || kind === 'brushedWarm') {
                 const n = 64;
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create brushed tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain brushed graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 let seed = kind === 'brushedWarm' ? 1895 : 1974;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -2823,7 +2890,9 @@ class ProceduralBezelEngine {
                 const stepP = Math.max(2, param | 0);
                 const n = Math.max(48, Math.floor(64 / stepP) * stepP);
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create stipple tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain stipple graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 let seed = kind === 'stipple' ? 2026 : 1889;
                 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -2841,7 +2910,9 @@ class ProceduralBezelEngine {
             } else if (kind === 'frost') {
                 const n = 64;
                 img = gdi.CreateImage(n, n);
+                if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create frost tile');
                 g = img.GetGraphics();
+                if (!g) throw new Error('Unable to obtain frost graphics');
                 g.FillSolidRect(0, 0, n, n, GdiUtils.RGBA(0, 0, 0, 0));
                 const col = GdiUtils.RGBA(255, 255, 255, 9);
                 for (let fy = 0; fy < n; fy += 2) {
@@ -2875,7 +2946,7 @@ class ProceduralBezelEngine {
         if (img) {
             try { img.Dispose(); } catch {}
         }
-
+        this.#texFailed.add(key);
         return null;
     }
 
@@ -3010,6 +3081,7 @@ class ProceduralBezelEngine {
         if (this.#rawBmp)   { try { this.#rawBmp.Dispose(); }   catch {} this.#rawBmp = null; }
         if (this.#layerBmp) { try { this.#layerBmp.Dispose(); } catch {} this.#layerBmp = null; }
         this.#key = '';
+        this.#failedKey = '';
     }
 
     rebuild(w, h, config, resolvedAccent = null) {
@@ -3027,6 +3099,7 @@ class ProceduralBezelEngine {
         const key        = `${w}|${h}|${dpi}|${mode}|${sizeCfg}|${frameCol ?? 'native'}|${accentCol}|${uniform ? 1 : 0}`;
 
         if ((this.#rawBmp || this.#layerBmp) && this.#key === key) return;
+        if (this.#failedKey === key) return;
 
         this.invalidate();
 
@@ -3056,16 +3129,16 @@ class ProceduralBezelEngine {
 
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create bezel layer');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create bezel layer');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain bezel graphics');
 
             frameBmp = gdi.CreateImage(w, h);
-            if (!frameBmp) throw new Error('Unable to create bezel frame buffer');
+            if (!frameBmp || frameBmp.Width <= 0 || frameBmp.Height <= 0) throw new Error('Unable to create bezel frame buffer');
 
             maskBmp = gdi.CreateImage(w, h);
-            if (!maskBmp) throw new Error('Unable to create bezel mask buffer');
+            if (!maskBmp || maskBmp.Width <= 0 || maskBmp.Height <= 0) throw new Error('Unable to create bezel mask buffer');
 
             let fg = frameBmp.GetGraphics();
             let mg = maskBmp.GetGraphics();
@@ -3565,13 +3638,12 @@ class ProceduralBezelEngine {
                     }
                 }
             }
-
-            g.SetSmoothingMode(0);
-            g.SetInterpolationMode(0);
         } catch {
             failed = true;
         } finally {
             if (g && bmp) {
+                try { g.SetSmoothingMode(0); } catch {}
+                try { g.SetInterpolationMode(0); } catch {}
                 try { bmp.ReleaseGraphics(g); } catch { failed = true; }
             }
             g = null;
@@ -3593,8 +3665,10 @@ class ProceduralBezelEngine {
                 try { this.#rawBmp = this.#layerBmp.CreateRawBitmap(); } catch { this.#rawBmp = null; }
             }
             this.#key = key;
+            this.#failedKey = '';
         } else {
             this.invalidate();
+            this.#failedKey = key;
         }
 
         if (bmp) {
@@ -3628,14 +3702,17 @@ class ProceduralBezelEngine {
             if (tile && typeof tile.Dispose === 'function') { try { tile.Dispose(); } catch {} }
         }
         this.#texTiles.clear();
+        this.#texFailed.clear();
     }
 }
 
 class EffectLayerCache {
     overlayKey = '';
+    #overlayFailedKey = '';
     overlayBitmap = null;
     #overlayRawBmp = null;
     bezelKey = '';
+    #bezelFailedKey = '';
     bezelBitmap = null;
     #bezelRawBmp = null;
 
@@ -3671,17 +3748,19 @@ class EffectLayerCache {
                 this.#disposeOverlay();
                 this.overlayKey = '';
             }
+            this.#overlayFailedKey = '';
             return null;
         }
 
         const key = `${width}|${height}|${themeName}|${activeArea.x}|${activeArea.y}|${activeArea.w}|${activeArea.h}|${vertical}|${showPhosphor ? phosphorOpacity : -1}|${showScanlines ? scanlineOpacity : -1}|${showReflection ? reflectionOpacity : -1}`;
 
         if (key === this.overlayKey && this.overlayBitmap) return this.overlayBitmap;
+        if (key === this.#overlayFailedKey) return null;
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(width, height);
-            if (!bmp) throw new Error('Unable to create overlay layer');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create overlay layer');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain overlay graphics');
@@ -3708,6 +3787,7 @@ class EffectLayerCache {
             this.#disposeOverlay();
             this.overlayBitmap = bmp;
             this.overlayKey = key;
+            this.#overlayFailedKey = '';
             bmp = null;
             if (typeof this.overlayBitmap.CreateRawBitmap === 'function') {
                 try { this.#overlayRawBmp = this.overlayBitmap.CreateRawBitmap(); } catch { this.#overlayRawBmp = null; }
@@ -3716,6 +3796,7 @@ class EffectLayerCache {
         }
 
         if (bmp) { try { bmp.Dispose(); } catch {} }
+        this.#overlayFailedKey = key;
         return null;
     }
 
@@ -3736,21 +3817,23 @@ class EffectLayerCache {
                 this.#disposeBezel();
                 this.bezelKey = '';
             }
+            this.#bezelFailedKey = '';
             return null;
         }
 
         const key = `${width}|${height}|${bezelVersion}`;
         if (key === this.bezelKey && this.bezelBitmap) return this.bezelBitmap;
+        if (key === this.#bezelFailedKey) return null;
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(width, height);
-            if (!bmp) throw new Error('Unable to create bezel layer');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create bezel layer');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain bezel graphics');
 
-            g.SetInterpolationMode(2);
+            g.SetInterpolationMode(7);
             try {
                 g.DrawImage(bezelBitmap, 0, 0, width, height, 0, 0, bezelBitmap.Width, bezelBitmap.Height);
             } finally {
@@ -3769,6 +3852,7 @@ class EffectLayerCache {
             this.#disposeBezel();
             this.bezelBitmap = bmp;
             this.bezelKey = key;
+            this.#bezelFailedKey = '';
             bmp = null;
             if (typeof this.bezelBitmap.CreateRawBitmap === 'function') {
                 try { this.#bezelRawBmp = this.bezelBitmap.CreateRawBitmap(); } catch { this.#bezelRawBmp = null; }
@@ -3777,6 +3861,7 @@ class EffectLayerCache {
         }
 
         if (bmp) { try { bmp.Dispose(); } catch {} }
+        this.#bezelFailedKey = key;
         return null;
     }
 
@@ -3794,13 +3879,16 @@ class EffectLayerCache {
     dispose() {
         this.#disposeOverlay(); 
         this.overlayKey = ''; 
+        this.#overlayFailedKey = '';
         this.#disposeBezel(); 
         this.bezelKey = ''; 
+        this.#bezelFailedKey = '';
     }
 }
 
 class MeterBackgroundCache {
     #key = '';
+    #failedKey = '';
     #bitmap = null;
     #rawBmp = null;
     lastHit = false;
@@ -3818,11 +3906,12 @@ class MeterBackgroundCache {
             this.invalidate();
             return null;
         }
+        if (key === this.#failedKey) return null;
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(width, height);
-            if (!bmp) throw new Error('Unable to create meter background bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create meter background bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain meter background graphics');
@@ -3859,6 +3948,7 @@ class MeterBackgroundCache {
             this.#dispose();
             this.#bitmap = bmp;
             this.#key = key;
+            this.#failedKey = '';
             bmp = null;
             if (typeof this.#bitmap.CreateRawBitmap === 'function') {
                 try { this.#rawBmp = this.#bitmap.CreateRawBitmap(); } catch { this.#rawBmp = null; }
@@ -3867,6 +3957,7 @@ class MeterBackgroundCache {
         }
 
         if (bmp) { try { bmp.Dispose(); } catch {} }
+        this.#failedKey = key;
         return null;
     }
 
@@ -3886,7 +3977,7 @@ class MeterBackgroundCache {
         }
     }
 
-    invalidate() { this.#dispose(); this.#key = ''; this.lastHit = false; }
+    invalidate() { this.#dispose(); this.#key = ''; this.#failedKey = ''; this.lastHit = false; }
 
     #dispose() {
         if (this.#rawBmp) {
@@ -3899,12 +3990,13 @@ class MeterBackgroundCache {
         }
     }
 
-    dispose() { this.#dispose(); this.#key = ''; this.lastHit = false; }
+    dispose() { this.#dispose(); this.#key = ''; this.#failedKey = ''; this.lastHit = false; }
 }
 
 // Pre-Rendered Spectrum Background Plate
 class SpectrumBackgroundCache {
     #key = '';
+    #failedKey = '';
     #bitmap = null;
     #rawBmp = null;
 
@@ -3919,11 +4011,12 @@ class SpectrumBackgroundCache {
             this.dispose();
             return null;
         }
+        if (key === this.#failedKey) return null;
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(width, height);
-            if (!bmp) throw new Error('Unable to create spectrum background bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create spectrum background bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain spectrum background graphics');
@@ -3969,6 +4062,7 @@ class SpectrumBackgroundCache {
             this.dispose();
             this.#bitmap = bmp;
             this.#key = key;
+            this.#failedKey = '';
             bmp = null;
             if (typeof this.#bitmap.CreateRawBitmap === 'function') {
                 try { this.#rawBmp = this.#bitmap.CreateRawBitmap(); } catch { this.#rawBmp = null; }
@@ -3977,6 +4071,7 @@ class SpectrumBackgroundCache {
         }
 
         if (bmp) { try { bmp.Dispose(); } catch {} }
+        this.#failedKey = key;
         return null;
     }
 
@@ -4008,6 +4103,7 @@ class SpectrumBackgroundCache {
             this.#bitmap = null;
         }
         this.#key = '';
+        this.#failedKey = '';
     }
 }
 
@@ -4213,7 +4309,10 @@ class SettingsSchema {
                 if (typeof raw === 'boolean') return f.def;
                 if (typeof raw === 'string' && raw.trim() === '') return f.def;
                 const n = Number(raw);
-                return (Number.isFinite(n) && (n >>> 0) !== 0) ? (n >>> 0) : f.def;
+                if (!Number.isFinite(n)) return f.def;
+                const u = n >>> 0;
+                if (u === 0) return f.def;
+                return ((u >>> 24) === 0 ? (0xFF000000 | u) : u) >>> 0;
             }
             case 'path': {
                 const s = GdiUtils.sanitizePath(String(raw ?? f.def));
@@ -4380,7 +4479,7 @@ class ThemeManager {
     }
 
     updateDraft(key, packed) {
-        this.draftTheme[key] = (Number(packed) >>> 0);
+        this.draftTheme[key] = (0xFF000000 | (Number(packed) >>> 0)) >>> 0;
     }
 
     seedDraftFromTheme(theme) {
@@ -4396,14 +4495,15 @@ class ThemeManager {
 
     makeTheme(name, background, inactive, active, text, warning, peak, subPeak) {
         const pack = (v) => {
-            if (Array.isArray(v)) {
+            if (Array.isArray(v) && v.length >= 3) {
                 return GdiUtils.colour(
                     GdiUtils.clamp(Number(v[0]) || 0, 0, 255),
                     GdiUtils.clamp(Number(v[1]) || 0, 0, 255),
                     GdiUtils.clamp(Number(v[2]) || 0, 0, 255)
                 );
             }
-            return (Number(v) >>> 0);
+            const n = Number(v);
+            return Number.isFinite(n) ? ((0xFF000000 | n) >>> 0) : GdiUtils.colour(20, 12, 5);
         };
         const w = warning ?? [255, 83, 48];
         const sp = subPeak ?? active;
@@ -4440,6 +4540,15 @@ class ThemeManager {
         if (iCustom !== -1) this.customThemes.splice(iCustom, 1);
         this.themeMap.delete(name);
         return { ok: true, name };
+    }
+
+    clearCustomThemes() {
+        for (const t of this.customThemes) {
+            const iList = this.themes.indexOf(t);
+            if (iList !== -1) this.themes.splice(iList, 1);
+            this.themeMap.delete(t.name);
+        }
+        this.customThemes.length = 0;
     }
 
     setPreview(t) { 
@@ -4591,6 +4700,9 @@ class ThemeManager {
 
     saveToFile(filePath, themeName) {
         if (!filePath?.trim()) return { ok: false, error: 'No file path given.' };
+        if (typeof utils.WriteTextFile !== 'function') {
+            return { ok: false, error: 'File writing is unavailable in this environment.' };
+        }
         const cleanPath = GdiUtils.resolveProfilePath(filePath);
         let list;
         if (themeName === '*') {
@@ -4796,7 +4908,7 @@ class MenuManager {
     #shortPath(p) {
         if (!p) return '';
         const parts = p.replace(/\\/g, '/').split('/');
-        return parts.length > 2 ? `…/${parts[parts.length - 1]}` : p;
+        return parts.length > 2 ? `\u2026/${parts[parts.length - 1]}` : p;
     }
 
     #doSetDefaultSavePath() {
@@ -4924,35 +5036,35 @@ class MenuManager {
             themeMenu.addSeparator();
             themeMenu.addSubMenu('Custom Theme JSON', (themeCustomMenu) => {
                 const themeShort = this.#shortPath(props.customThemeFile);
-                themeCustomMenu.addItem('Load themes from JSON file…', () => this.#doLoadThemeFile());
+                themeCustomMenu.addItem('Load themes from JSON file\u2026', () => this.#doLoadThemeFile());
                 themeCustomMenu.addItem(`Reload from last file${hasFile ? `  (${themeShort})` : ''}`, () => this.#doReloadThemeFile(), { disabled: !hasFile });
                 themeCustomMenu.addSeparator();
-                themeCustomMenu.addItem('Save custom themes to JSON…', () => this.#doSaveThemes(null), { disabled: !hasCustom });
-                themeCustomMenu.addItem('Export all themes to JSON…', () => this.#doSaveThemes('*'));
-                themeCustomMenu.addItem('Export template (all built-ins)…', () => this.#doExportTemplate());
+                themeCustomMenu.addItem('Save custom themes to JSON\u2026', () => this.#doSaveThemes(null), { disabled: !hasCustom });
+                themeCustomMenu.addItem('Export all themes to JSON\u2026', () => this.#doSaveThemes('*'));
+                themeCustomMenu.addItem('Export template (all built-ins)\u2026', () => this.#doExportTemplate());
                 themeCustomMenu.addSeparator();
-                themeCustomMenu.addItem(`Set Default Save Path…${hasFile ? `  (${themeShort})` : ''}`, () => this.#doSetDefaultSavePath());
+                themeCustomMenu.addItem(`Set Default Save Path\u2026${hasFile ? `  (${themeShort})` : ''}`, () => this.#doSetDefaultSavePath());
             });
 
             themeMenu.addSubMenu('Theme Creator', (creatorMenu) => {
                 const draftName = this.main.themes.draftTheme.name;
                 const steps = [
-                    ['1. Set Background Color…',         'Background',         'background'],
-                    ['2. Set Inactive Segment Color…',   'Inactive Segment',   'inactive'],
-                    ['3. Set Active Segment Color…',     'Active Segment',     'active'],
-                    ['4. Set Text / Scale Color…',       'Text / Scale',       'text'],
-                    ['5. Set Warning / Overload Color…', 'Warning / Overload', 'warning'],
-                    ['6. Set Peak Marker Color…',        'Peak Marker',        'peak'],
-                    ['7. Set Sub-Peak Zone Color…',      'Sub-Peak Zone',      'subPeak']
+                    ['1. Set Background Color\u2026',         'Background',         'background'],
+                    ['2. Set Inactive Segment Color\u2026',   'Inactive Segment',   'inactive'],
+                    ['3. Set Active Segment Color\u2026',     'Active Segment',     'active'],
+                    ['4. Set Text / Scale Color\u2026',       'Text / Scale',       'text'],
+                    ['5. Set Warning / Overload Color\u2026', 'Warning / Overload', 'warning'],
+                    ['6. Set Peak Marker Color\u2026',        'Peak Marker',        'peak'],
+                    ['7. Set Sub-Peak Zone Color\u2026',      'Sub-Peak Zone',      'subPeak']
                 ];
                 for (const [menuLabel, pickerLabel, key] of steps) {
                     creatorMenu.addItem(menuLabel, () => this.#doColorPicker(pickerLabel, key));
                 }
                 creatorMenu.addSeparator();
-                creatorMenu.addItem(`Save as Custom Theme…  (draft: "${draftName}")`, () => this.#doFinalizeTheme());
+                creatorMenu.addItem(`Save as Custom Theme\u2026  (draft: "${draftName}")`, () => this.#doFinalizeTheme());
                 creatorMenu.addSeparator();
 
-                creatorMenu.addSubMenu('Remove Custom Theme…', (removeThemeMenu) => {
+                creatorMenu.addSubMenu('Remove Custom Theme\u2026', (removeThemeMenu) => {
                     const customs = this.main.themes.customThemes;
                     if (customs.length) {
                         for (const ct of customs) {
@@ -5023,7 +5135,7 @@ class MenuManager {
             }, props.flatMode);
 
             viewMenu.addSubMenu('Over-Range Segments', (extraSegMenu) => {
-                const extraLabels = ['None', '+1 dB', '+1 dB  –  +2 dB', '+1 dB  –  +2 dB  –  +3 dB'];
+                const extraLabels = ['None', '+1 dB', '+1 dB  \u2013  +2 dB', '+1 dB  \u2013  +2 dB  \u2013  +3 dB'];
                 const curExtra = GdiUtils.clamp(props.extraSegments || 0, 0, 3);
                 extraLabels.forEach((lbl, i) => {
                     extraSegMenu.addItem(lbl, () => {
@@ -5112,11 +5224,11 @@ class MenuManager {
                 this.main.properties.set('peakHold', !props.peakHold);
             }, { checked: props.peakHold });
 
-            viewMenu.addItem(`Peak Hold Time…  (${(props.peakHoldMs / 1000).toFixed(1)} s)`, () => {
-                const value = GdiUtils.prompt(`Enter peak-hold time in milliseconds (${MeterConstants.PEAK_HOLD_MIN_MS}–${MeterConstants.PEAK_HOLD_MAX_MS}):`, 'Peak Hold Time', String(props.peakHoldMs));
+            viewMenu.addItem(`Peak Hold Time\u2026  (${(props.peakHoldMs / 1000).toFixed(1)} s)`, () => {
+                const value = GdiUtils.prompt(`Enter peak-hold time in milliseconds (${MeterConstants.PEAK_HOLD_MIN_MS}\u2013${MeterConstants.PEAK_HOLD_MAX_MS}):`, 'Peak Hold Time', String(props.peakHoldMs));
                 if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
                 if (value !== null && value.trim() !== '') {
-                    const n = Number(value);
+                    const n = Number(value.trim());
                     if (Number.isFinite(n)) {
                         const ms = GdiUtils.clamp(Math.round(n), MeterConstants.PEAK_HOLD_MIN_MS, MeterConstants.PEAK_HOLD_MAX_MS);
                         this.main.properties.set('peakHoldMs', ms);
@@ -5126,7 +5238,7 @@ class MenuManager {
 
             viewMenu.addSeparator();
 
-            viewMenu.addItem('Show dB scale && L/R labels', () => {
+            viewMenu.addItem('Show dB scale & L/R labels', () => {
                 this.main.properties.set('showMarkers', !props.showMarkers);
                 this.main.invalidateCaches({ geometry: true, background: true, effect: true });
             }, { checked: props.showMarkers, disabled: isSpectrum });
@@ -5137,81 +5249,135 @@ class MenuManager {
         // 3. Appearance
         menu.addSubMenu('Appearance', (appearanceMenu) => {
             appearanceMenu.addSubMenu('CRT Mode', (crtM) => {
+                const glowPresets = [15, 35, 60, 85, 100];
+                const curvPresets = [0, 25, 50, 75, 100];
+                const bezPresets  = [6, 10, 16, 24];
+
                 crtM.addItem('Enable CRT Mode\tCtrl+Shift+C', () => this.main.toggleCrtMode(), { checked: props.crtMode });
                 crtM.addItem('Phosphor Bloom / Tube Glow', () => {
                     this.main.properties.set('crtGlow', !props.crtGlow);
-                    this.main.applyCrtChange();
+                    this.main.applyCrtChange({ repaint: false });
                 }, { checked: props.crtGlow, disabled: !props.crtMode });
                 crtM.addItem(`Adjust Phosphor Bloom... (${props.crtGlowLevel}%)`, () => {
                     if (!props.crtMode || !props.crtGlow) {
+                        const wasOff = !props.crtMode;
                         this.main.properties.set('crtMode', true);
                         this.main.properties.set('crtGlow', true);
-                        this.main.applyCrtChange();
+                        this.main.applyCrtChange({
+                            layoutChanged:  wasOff && (props.crtBezel | 0) >= 2,
+                            paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                            overlayChanged: wasOff,
+                            repaint:        false
+                        });
                     }
                     this.main.opacitySliderTarget = 'CrtGlowLevel';
-                });
+                }, { radio: props.crtMode && props.crtGlow && !glowPresets.includes(props.crtGlowLevel) });
                 crtM.addItem('Top Glass Sheen', () => {
                     this.main.properties.set('crtGlare', !props.crtGlare);
-                    this.main.applyCrtChange();
+                    this.main.applyCrtChange({ repaint: false });
                 }, { checked: props.crtGlare, disabled: !props.crtMode });
                 crtM.addSeparator();
 
                 crtM.addSubMenu('Phosphor Profile', (phM) => {
                     CrtOverlayEngine.PHOSPHORS.forEach((p, i) => {
                         phM.addItem(p.name, () => {
+                            const wasOff = !props.crtMode;
+                            const palChanged = (props.crtPhosphor !== i) || (wasOff && i > 0);
                             this.main.properties.set('crtPhosphor', i);
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            this.main.applyCrtChange({
+                                layoutChanged:  wasOff && (props.crtBezel | 0) >= 2,
+                                paletteChanged: palChanged,
+                                overlayChanged: wasOff,
+                                repaint:        false
+                            });
                         }, { radio: props.crtMode && props.crtPhosphor === i });
                     });
                 });
                 crtM.addSubMenu('Mask Type', (mkM) => {
                     CrtOverlayEngine.MASK_LABELS.forEach((lbl, i) => {
                         mkM.addItem(lbl, () => {
+                            const wasOff = !props.crtMode;
                             this.main.properties.set('crtMaskType', i);
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            this.main.applyCrtChange({
+                                layoutChanged:  wasOff && (props.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                                overlayChanged: wasOff,
+                                repaint:        false
+                            });
                         }, { radio: props.crtMode && props.crtMaskType === i });
                     });
                 });
                 crtM.addSubMenu('Scanlines', (slM) => {
                     slM.addItem('Off', () => {
+                        const wasOff = !props.crtMode;
                         this.main.properties.set('crtScanlines', false);
                         this.main.properties.set('crtMode', true);
-                        this.main.applyCrtChange();
+                        this.main.applyCrtChange({
+                            layoutChanged:  wasOff && (props.crtBezel | 0) >= 2,
+                            paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                            overlayChanged: true,
+                            repaint:        false
+                        });
                     }, { radio: props.crtMode && !props.crtScanlines });
                     slM.addSeparator();
                     CrtOverlayEngine.SCANLINE_LABELS.forEach((lbl, i) => {
                         slM.addItem(lbl, () => {
+                            const wasOff = !props.crtMode;
                             this.main.properties.set('crtScanlines', true);
                             this.main.properties.set('crtScanlineLevel', i);
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            this.main.applyCrtChange({
+                                layoutChanged:  wasOff && (props.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                                overlayChanged: true,
+                                repaint:        false
+                            });
                         }, { radio: props.crtMode && props.crtScanlines && props.crtScanlineLevel === i });
                     });
                 });
                 crtM.addSubMenu('CRT Bezel', (bzM) => {
                     CrtOverlayEngine.BEZEL_LABELS.forEach((lbl, i) => {
                         bzM.addItem(lbl, () => {
+                            const wasOff = !props.crtMode;
+                            const oldInset = CrtOverlayEngine.getBezelInset(props);
                             this.main.properties.set('crtBezel', i);
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            const newInset = CrtOverlayEngine.getBezelInset(this.main.properties.values);
+                            this.main.applyCrtChange({
+                                layoutChanged:  oldInset !== newInset,
+                                paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                                overlayChanged: wasOff,
+                                repaint:        false
+                            });
                         }, { radio: props.crtMode && props.crtBezel === i });
                     });
                     bzM.addSeparator();
                     bzM.addItem(`Adjust Bezel Size... (${props.crtBezelSize}px)`, () => {
                         if (!props.crtMode) {
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            this.main.applyCrtChange({
+                                layoutChanged:  (props.crtBezel | 0) >= 2,
+                                paletteChanged: (props.crtPhosphor | 0) > 0,
+                                overlayChanged: true,
+                                repaint:        false
+                            });
                         }
                         this.main.opacitySliderTarget = 'CrtBezelSize';
-                    }, { disabled: props.crtBezel < 2 });
+                    }, { radio: props.crtMode && props.crtBezel >= 2 && !bezPresets.includes(props.crtBezelSize), disabled: props.crtBezel < 2 });
                     bzM.addSeparator();
-                    [6, 10, 16, 24].forEach((px) => {
+                    bezPresets.forEach((px) => {
                         bzM.addItem(`${px}px`, () => {
+                            const wasOff = !props.crtMode;
                             this.main.properties.set('crtBezelSize', px);
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            this.main.applyCrtChange({
+                                layoutChanged:  true,
+                                paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                                overlayChanged: wasOff,
+                                repaint:        false
+                            });
                         }, { radio: props.crtMode && props.crtBezel >= 2 && props.crtBezelSize === px, disabled: props.crtBezel < 2 });
                     });
                 });
@@ -5219,10 +5385,15 @@ class MenuManager {
                     cvM.addItem(`Adjust Curvature... (${props.crtCurvature}%)`, () => {
                         if (!props.crtMode) {
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            this.main.applyCrtChange({
+                                layoutChanged:  (props.crtBezel | 0) >= 2,
+                                paletteChanged: (props.crtPhosphor | 0) > 0,
+                                overlayChanged: true,
+                                repaint:        false
+                            });
                         }
                         this.main.opacitySliderTarget = 'CrtCurvature';
-                    });
+                    }, { radio: props.crtMode && !curvPresets.includes(props.crtCurvature) });
                     cvM.addSeparator();
                     [
                         ['0% (Flat)',       0],
@@ -5230,26 +5401,38 @@ class MenuManager {
                         ['50% (Classic)',  50],
                         ['75% (Deep)',     75],
                         ['100% (Arcade)', 100]
-                    ].forEach(([lbl, pct]) => {
+                    ].forEach(([lbl, pctVal]) => {
                         cvM.addItem(lbl, () => {
-                            this.main.properties.set('crtCurvature', pct);
+                            const wasOff = !props.crtMode;
+                            this.main.properties.set('crtCurvature', pctVal);
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
-                        }, { radio: props.crtMode && props.crtCurvature === pct });
+                            this.main.applyCrtChange({
+                                layoutChanged:  wasOff && (props.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                                overlayChanged: wasOff,
+                                repaint:        false
+                            });
+                        }, { radio: props.crtMode && props.crtCurvature === pctVal });
                     });
                 });
                 crtM.addSubMenu('Vignette', (vgM) => {
                     CrtOverlayEngine.VIGNETTE_LABELS.forEach((lbl, i) => {
                         vgM.addItem(lbl, () => {
+                            const wasOff = !props.crtMode;
                             this.main.properties.set('crtVignette', i);
                             this.main.properties.set('crtMode', true);
-                            this.main.applyCrtChange();
+                            this.main.applyCrtChange({
+                                layoutChanged:  wasOff && (props.crtBezel | 0) >= 2,
+                                paletteChanged: wasOff && (props.crtPhosphor | 0) > 0,
+                                overlayChanged: wasOff,
+                                repaint:        false
+                            });
                         }, { radio: props.crtMode && props.crtVignette === i });
                     });
                 });
             });
 
-            appearanceMenu.addSubMenu('Overlays && FX', (overlaySettingsMenu) => {
+            appearanceMenu.addSubMenu('Overlays & FX', (overlaySettingsMenu) => {
                 MeterConstants.OPACITY_SLIDER_TARGETS.slice(0, 4).forEach((target, i) => {
                     const toggleKey = MeterConstants.OPACITY_TOGGLE_KEYS[target];
                     const opacity = props[MeterConstants.OPACITY_VALUE_KEYS[target]];
@@ -5369,7 +5552,7 @@ class MenuManager {
                         if (this.main.properties.values.bezelEnabled && !this.main.properties.values.bezelFile && bezelNames.length > 0) {
                             this.main.properties.set('bezelFile', bezelNames[0]);
                         }
-                        this.main.loadBezel();
+                        this.main.loadBezel(true);
                     }, { checked: props.bezelEnabled });
                     bezelMenu.addSeparator();
 
@@ -5383,16 +5566,16 @@ class MenuManager {
                         bezelMenu.addItem(name, () => {
                             this.main.properties.set('bezelEnabled', true);
                             this.main.properties.set('bezelFile', name);
-                            this.main.loadBezel();
+                            this.main.loadBezel(true);
                         }, { radio: currentIdx === i });
                     });
 
                     bezelMenu.addSeparator();
                     const bezelShort = this.#shortPath(bezelFolder);
-                    bezelMenu.addItem(`Set Bezel Folder…${hasBezelFolder ? `  (${bezelShort})` : ''}`, () => {
+                    bezelMenu.addItem(`Set Bezel Folder\u2026${hasBezelFolder ? `  (${bezelShort})` : ''}`, () => {
                         const path = GdiUtils.prompt('Enter folder path containing bezel images:', 'Set Bezel Folder', this.main.properties.values.bezelFolder || 'profile\\skins\\overlay');
                         if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
-                        if (path) {
+                        if (path !== null) {
                             const cleaned = GdiUtils.sanitizePath(path);
                             const resolved = GdiUtils.resolveProfilePath(cleaned);
                             if (resolved && utils.IsDirectory(resolved)) {
@@ -5401,31 +5584,33 @@ class MenuManager {
                                 this.main.properties.set('bezelEnabled', false, true);
                                 this.main.properties.set('bezelFile', '', true);
                                 this.main.loadBezel();
+                            } else if (cleaned) {
+                                this.main.showNotify('Bezel folder not found');
                             }
                         }
                     });
                     bezelMenu.addItem('Reload Bezel List', () => {
                         this.main.invalidateBezelCache();
                         this.main.getBezelImages(true);
-                        this.main.loadBezel();
+                        this.main.loadBezel(true);
                     });
                 });
 
                 frameMenu.addSubMenu('Border', (borderMenu) => {
-                    borderMenu.addItem(`Set Marker Border Size…  (${props.markerBorderSize}px)`, () => {
+                    borderMenu.addItem(`Set Marker Border Size\u2026  (${props.markerBorderSize}px)`, () => {
                         this.main.opacitySliderTarget = 'MarkerBorderSize';
                     }, { disabled: isSpectrum });
                 });
 
                 frameMenu.addSubMenu('Padding', (padMenu) => {
-                    padMenu.addItem(`Set Panel Padding…  (${props.panelPad}px)`, () => {
+                    padMenu.addItem(`Set Panel Padding\u2026  (${props.panelPad}px)`, () => {
                         this.main.opacitySliderTarget = 'PanelPad';
                     });
                     padMenu.addSeparator();
-                    padMenu.addItem(`Left Padding…  (${props.padLeft}px)`,   () => { this.main.opacitySliderTarget = 'PadLeft'; });
-                    padMenu.addItem(`Right Padding…  (${props.padRight}px)`, () => { this.main.opacitySliderTarget = 'PadRight'; });
-                    padMenu.addItem(`Top Padding…  (${props.padTop}px)`,     () => { this.main.opacitySliderTarget = 'PadTop'; });
-                    padMenu.addItem(`Bottom Padding…  (${props.padBottom}px)`,() => { this.main.opacitySliderTarget = 'PadBottom'; });
+                    padMenu.addItem(`Left Padding\u2026  (${props.padLeft}px)`,   () => { this.main.opacitySliderTarget = 'PadLeft'; });
+                    padMenu.addItem(`Right Padding\u2026  (${props.padRight}px)`, () => { this.main.opacitySliderTarget = 'PadRight'; });
+                    padMenu.addItem(`Top Padding\u2026  (${props.padTop}px)`,     () => { this.main.opacitySliderTarget = 'PadTop'; });
+                    padMenu.addItem(`Bottom Padding\u2026  (${props.padBottom}px)`,() => { this.main.opacitySliderTarget = 'PadBottom'; });
                 });
             });
         });
@@ -5439,9 +5624,9 @@ class MenuManager {
                 this.main.performance.setEnabled(this.main.properties.values.profiler);
             }, { checked: props.profiler });
 
-            maintMenu.addItem('About / Status…', () => {
+            maintMenu.addItem('About / Status\u2026', () => {
                 const mode = props.displayMode === 'Spectrum Analyzer' ? 'Spectrum Analyzer' : `${props.meterMode} Peak Meter`;
-                const audio = HAS_AUDIO_CHUNK ? 'Available (SMP x64)' : 'Unavailable — requires fb.GetAudioChunk.';
+                const audio = HAS_AUDIO_CHUNK ? 'Available (SMP x64)' : 'Unavailable \u2014 requires fb.GetAudioChunk.';
                 fb.ShowPopupMessage(
                     `${MeterConstants.SCRIPT_NAME} v${MeterConstants.VERSION}\n\n` +
                     `Audio capture: ${audio}\n` +
@@ -5449,7 +5634,7 @@ class MenuManager {
                     `Quality preset: ${props.qualityPreset}\n` +
                     `Meter range: ${props.meterRange} dB to 0 dB\n` +
                     `Peak hold: ${(props.peakHoldMs / 1000).toFixed(1)} s\n` +
-                    `Panel size: ${this.main.width} × ${this.main.height} px (DPI: ${SYSTEM_DPI})\n` +
+                    `Panel size: ${this.main.width} \u00D7 ${this.main.height} px (DPI: ${SYSTEM_DPI})\n` +
                     `Theme: ${props.theme}`,
                     MeterConstants.SCRIPT_NAME
                 );
@@ -5476,13 +5661,11 @@ class MenuManager {
                 this.main.resetStateTrackers();
             });
 
-            maintMenu.addItem('Factory Reset (All Settings && Themes)...', () => {
+            maintMenu.addItem('Factory Reset (All Settings & Themes)...', () => {
                 const confirm = GdiUtils.prompt('Type YES to perform a full factory reset (resets all themes, overlays, and paths):', 'Confirm Factory Reset', '');
                 if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
-                if (confirm?.toUpperCase() === 'YES') {
-                    for (const ct of [...this.main.themes.customThemes]) {
-                        this.main.themes.removeCustom(ct.name);
-                    }
+                if (confirm?.trim().toUpperCase() === 'YES') {
+                    this.main.themes.clearCustomThemes();
                     this.main.properties.resetAll();
                     this.main.properties.lastFinalizedTheme = this.main.properties.values.theme;
                     this.main.properties.extraSegmentsPreFlat = 0;
@@ -5506,6 +5689,7 @@ class MenuManager {
         });
 
         const selected = menu.track(x, y);
+        if (panelState !== MeterConstants.LIFECYCLE.LIVE) return true;
         if (selected > 0) this.main.invalidate();
         return true;
     }
@@ -5541,6 +5725,8 @@ class LCDPeakMeter {
 
     width;
     height;
+    #lastSizeW = 0;
+    #lastSizeH = 0;
     masterTimer = null;
     #activeTimerMs = MeterConstants.MASTER_TIMER_MS;
     opacitySliderTarget = null;
@@ -5670,9 +5856,9 @@ class LCDPeakMeter {
             };
         });
 
-        this.loadBezel();
+        this.loadBezel(false);
     }
-	
+
     applyThemeAndSettings(themeName) {
         const theme = this.themes.get(themeName);
         this.properties.setTheme(themeName, this.themes);
@@ -5685,7 +5871,7 @@ class LCDPeakMeter {
                 }
             }
             this.spectrumAnalyzer.setBarCount(this.properties.values.spectrumBars);
-            this.loadBezel();
+            this.loadBezel(false);
             this.performance.setEnabled(this.properties.values.profiler);
             this.properties.extraSegmentsPreFlat = this.properties.values.flatMode ? 0 : this.properties.values.extraSegments;
             this.left.reset();
@@ -5699,6 +5885,18 @@ class LCDPeakMeter {
         this.procBezel.invalidate();
         this.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
         this.invalidate();
+    }
+
+    applySyncedTheme(themeName) {
+        if (!themeName || themeName === '~Preview') return;
+        if (!this.properties.values.syncTheme) return;
+        if (!this.themes.names().includes(themeName) || this.properties.values.theme === themeName) return;
+
+        this.themes.clearPreview();
+        this.properties.setTheme(themeName, this.themes);
+        this.#effectiveThemeKey = '';
+        if (this.properties.values.procBezelAccentSync) this.procBezel.invalidate();
+        this.invalidateCaches({ geometry: true, background: true, effect: true, foreground: true, spectrum: true, repaint: true });
     }
 
     getEffectiveTheme() {
@@ -5823,7 +6021,7 @@ class LCDPeakMeter {
         }
     }
 
-    #showNotify(text) {
+    showNotify(text) {
         this.#notifyText = text;
         if (this.#notifyTimer) window.ClearTimeout(this.#notifyTimer);
         this.#notifyTimer = window.SetTimeout(() => {
@@ -5843,6 +6041,10 @@ class LCDPeakMeter {
             window.ClearTimeout(this.#resizeRepaintTimer);
             this.#resizeRepaintTimer = null;
         }
+    }
+
+    clearNotifyText() {
+        this.#notifyText = '';
     }
 
     // Zero-Idle Guard: Halts audio sampling, FFT, and animation ticks when hidden, 0x0, or fully decayed
@@ -6001,7 +6203,7 @@ class LCDPeakMeter {
     }
 
     invalidate() { 
-        if (panelState !== MeterConstants.LIFECYCLE.LIVE) return; 
+        if (panelState !== MeterConstants.LIFECYCLE.LIVE || !window.IsVisible || window.Width <= 0 || window.Height <= 0) return; 
         this.performance.noteRepaint(); 
         window.Repaint(); 
     }
@@ -6052,12 +6254,24 @@ class LCDPeakMeter {
 
     onSize() {
         if (panelState !== MeterConstants.LIFECYCLE.LIVE) return;
-        this.width = window.Width; 
-        this.height = window.Height;
-        if (this.width <= 0 || this.height <= 0) {
+        const w = window.Width;
+        const h = window.Height;
+        this.width = w; 
+        this.height = h;
+        if (w <= 0 || h <= 0) {
             this.stop();
+            if (this.#resizeRepaintTimer) {
+                window.ClearTimeout(this.#resizeRepaintTimer);
+                this.#resizeRepaintTimer = null;
+            }
             return;
         }
+        if (w === this.#lastSizeW && h === this.#lastSizeH) {
+            this.ensureTimer();
+            return;
+        }
+        this.#lastSizeW = w;
+        this.#lastSizeH = h;
         this.syncTimerForCurrentMode();
         this.ensureTimer();
         this.crtEngine.invalidate();
@@ -6067,14 +6281,14 @@ class LCDPeakMeter {
         if (this.#resizeRepaintTimer) window.ClearTimeout(this.#resizeRepaintTimer);
         this.#resizeRepaintTimer = window.SetTimeout(() => {
             this.#resizeRepaintTimer = null;
-            if (panelState === MeterConstants.LIFECYCLE.LIVE && window.IsVisible) {
+            if (panelState === MeterConstants.LIFECYCLE.LIVE && window.IsVisible && window.Width > 0 && window.Height > 0) {
                 this.invalidate();
             }
         }, 0);
     }
 
     onPaint(gr) {
-        if (panelState !== MeterConstants.LIFECYCLE.LIVE || !gr) return;
+        if (panelState !== MeterConstants.LIFECYCLE.LIVE || !window.IsVisible || !gr) return;
         this.width  = window.Width;
         this.height = window.Height;
         const width = this.width, height = this.height;
@@ -6122,7 +6336,7 @@ class LCDPeakMeter {
                 props.flatMode, props.flatGradient, this.segments._gradStrips, props.segments
             );
         } else {
-            const geomSegments = props.flatMode ? 1 : pSegmentsWithExtra(props);
+            const geomSegments = props.flatMode ? 1 : (props.segments + (props.extraSegments || 0));
             geometry = this.geometry.get(width, height, layout, geomSegments, theme, props.markerBorderSize, props.extraSegments, props.showMarkers, props.panelPad, props.padLeft, props.padTop, props.padRight, props.padBottom, props.meterRange, bezelInsets);
             
             if (geometry.vertical) {
@@ -6204,43 +6418,60 @@ class LCDPeakMeter {
     }
 
     drawOpacitySlider(gr, width, height) {
-        if (!this.opacitySliderTarget) return;
+        if (!this.opacitySliderTarget || width <= 0 || height <= 0) return;
         const acc = this.opacityAccessors[this.opacitySliderTarget];
         if (!acc) return;
         const value = acc.get();
-        const barW = Math.min(SLIDER_BAR_MAX_WIDTH, Math.floor(width * 0.8)), barH = SLIDER_BAR_HEIGHT;
-        const bx = Math.floor((width - barW) / 2);
-        const lH = scaleDpi(20);
-        const by = Math.min(height - barH - scaleDpi(2), Math.max(lH + scaleDpi(2), height - scaleDpi(20)));
-        if (by < 0) return;
-        const ratio = acc.max > acc.min ? (value - acc.min) / (acc.max - acc.min) : 0;
+        const padX = scaleDpi(8);
+        const pad4 = scaleDpi(4);
+        const maxBarW = Math.max(10, width - padX * 2);
+        const barW = Math.min(maxBarW, Math.min(SLIDER_BAR_MAX_WIDTH, Math.floor(width * 0.8)));
+        const barH = Math.max(3, SLIDER_BAR_HEIGHT);
+        const bx = Math.max(0, Math.floor((width - barW) / 2));
+        const lH = Math.max(14, scaleDpi(20));
+        const by = Math.max(0, Math.min(height - barH - scaleDpi(2), Math.max(lH + scaleDpi(2), height - scaleDpi(20))));
+        const ratio = acc.max > acc.min ? GdiUtils.clamp((value - acc.min) / (acc.max - acc.min), 0, 1) : 0;
         const white = GdiUtils.colour(255, 255, 255);
-        gr.FillSolidRect(bx - scaleDpi(8), by - lH - scaleDpi(4), barW + scaleDpi(16), lH + barH + scaleDpi(8), GdiUtils.withAlpha(GdiUtils.colour(0, 0, 0), 185));
+
+        const pillX = Math.max(0, bx - padX);
+        const pillW = Math.min(width - pillX, barW + padX * 2);
+        const pillY = Math.max(0, by - lH - pad4);
+        const pillH = Math.min(height - pillY, lH + barH + scaleDpi(8));
+
+        gr.FillSolidRect(pillX, pillY, pillW, pillH, GdiUtils.withAlpha(GdiUtils.colour(0, 0, 0), 185));
         gr.FillSolidRect(bx, by, barW, barH, GdiUtils.withAlpha(white, 60));
         gr.FillSolidRect(bx, by, Math.floor(barW * ratio), barH, GdiUtils.withAlpha(white, 180));
         const sliderFont = fonts.get('Segoe UI', scaleDpi(12), 0);
         if (!sliderFont) return;
         const label = `${acc.label}: ${value}${acc.unit}`;
-        const ly = by - scaleDpi(22);
-        if (ly >= 0) {
+        const ly = Math.max(0, by - lH - scaleDpi(2));
+        gr.SetTextRenderingHint(4);
+        try {
             gr.DrawString(label, sliderFont, GdiUtils.withAlpha(white, 230), 0, ly, width, lH, 0x11000000);
+        } finally {
+            try { gr.SetTextRenderingHint(0); } catch {}
         }
     }
 
     drawNotification(gr, width, height) {
-        if (!this.#notifyText || this.opacitySliderTarget) return;
+        if (!this.#notifyText || this.opacitySliderTarget || width <= 0 || height <= 0) return;
         const font = fonts.get('Segoe UI Semibold', scaleDpi(11), 0);
         if (!font) return;
         const text = this.#notifyText;
         const white = GdiUtils.colour(255, 255, 255);
-        const measuredW = Math.ceil(gr.CalcTextWidth(text, font));
-        const boxH = scaleDpi(24);
-        const boxW = Math.max(10, Math.min(width - scaleDpi(20), Math.max(scaleDpi(130), measuredW + scaleDpi(24))));
-        const bx = Math.floor((width - boxW) / 2);
-        const by = height - scaleDpi(28);
-        if (by < 0) return;
+        const measuredW = GdiUtils.measureTextWidth(gr, text, font, scaleDpi(130));
+        const boxH = Math.min(height, Math.max(20, scaleDpi(24)));
+        const maxW = Math.max(10, width - scaleDpi(20));
+        const boxW = Math.min(maxW, Math.max(scaleDpi(130), measuredW + scaleDpi(24)));
+        const bx = Math.max(0, Math.floor((width - boxW) / 2));
+        const by = Math.max(0, height - Math.max(boxH, scaleDpi(28)));
         gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.withAlpha(GdiUtils.colour(0, 0, 0), 190));
-        gr.DrawString(text, font, GdiUtils.withAlpha(white, 240), bx, by, boxW, boxH, 0x11000000);
+        gr.SetTextRenderingHint(4);
+        try {
+            gr.DrawString(text, font, GdiUtils.withAlpha(white, 240), bx, by, boxW, boxH, 0x11000000);
+        } finally {
+            try { gr.SetTextRenderingHint(0); } catch {}
+        }
     }
 
     toggleDisplayMode() {
@@ -6262,16 +6493,29 @@ class LCDPeakMeter {
     toggleCrtMode() {
         const next = !this.properties.values.crtMode;
         this.properties.set('crtMode', next);
-        this.applyCrtChange();
-        this.#showNotify(`CRT Mode: ${next ? 'ON' : 'OFF'}`);
+        this.applyCrtChange({
+            layoutChanged:  (this.properties.values.crtBezel | 0) >= 2,
+            paletteChanged: (this.properties.values.crtPhosphor | 0) > 0,
+            overlayChanged: true,
+            repaint:        false
+        });
+        this.showNotify(`CRT Mode: ${next ? 'ON' : 'OFF'}`);
     }
 
-    applyCrtChange() {
-        this.#effectiveThemeKey = '';
+    applyCrtChange({ layoutChanged = false, paletteChanged = false, overlayChanged = false, repaint = true } = {}) {
         this.crtEngine.invalidate();
-        this.procBezel.invalidate();
-        this.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
-        this.invalidate();
+        if (paletteChanged) {
+            this.#effectiveThemeKey = '';
+            if (this.properties.values.procBezelAccentSync) this.procBezel.invalidate();
+            this.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
+        } else {
+            if (layoutChanged) {
+                this.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
+            } else if (overlayChanged) {
+                this.invalidateCaches({ effect: true });
+            }
+        }
+        if (repaint) this.invalidate();
     }
 
     cycleProcBezel(direction) {
@@ -6284,7 +6528,7 @@ class LCDPeakMeter {
         this.procBezel.invalidate();
         this.crtEngine.invalidate();
         this.invalidateCaches({ geometry: true, spectrum: true, background: true, foreground: true, effect: true });
-        this.#showNotify(`Proc Bezel: ${names[nextIdx]}`);
+        this.showNotify(`Proc Bezel: ${names[nextIdx]}`);
     }
 
     cycleProcBezelFrameColor(direction) {
@@ -6298,7 +6542,7 @@ class LCDPeakMeter {
         this.properties.set('procBezelColorMode', nextIdx);
         this.procBezel.invalidate();
         const label = colors[nextIdx].name;
-        this.#showNotify(this.properties.values.procBezelMode === 0 ? `Frame Colour: ${label} (Bezel Off)` : `Frame Colour: ${label}`);
+        this.showNotify(this.properties.values.procBezelMode === 0 ? `Frame Colour: ${label} (Bezel Off)` : `Frame Colour: ${label}`);
     }
 
     cycleBezel(direction) {
@@ -6328,8 +6572,8 @@ class LCDPeakMeter {
             this.properties.set('bezelFile', choice);
         }
 
-        this.loadBezel();
-        this.#showNotify(`Bezel: ${chosenName}`);
+        this.loadBezel(true);
+        this.showNotify(`Bezel: ${chosenName}`);
     }
 
     cycleMeterStyle(direction) {
@@ -6379,7 +6623,7 @@ class LCDPeakMeter {
             this.invalidateCaches({ background: true, foreground: true, spectrum: true });
         }
 
-        this.#showNotify(`Style: ${target.name}`);
+        this.showNotify(`Style: ${target.name}`);
     }
 
     onKeyDown(vkey) {
@@ -6485,7 +6729,7 @@ class LCDPeakMeter {
                 if (dot === -1) return false;
                 const ext = f.substring(dot).toLowerCase();
                 return MeterConstants.BEZEL_EXTS.includes(ext);
-            }).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+            }).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
             this.#bezelCacheFolder = folder;
             return this.#bezelImageCache;
         } catch {
@@ -6496,21 +6740,21 @@ class LCDPeakMeter {
     }
 
     listBezelNames(forceReload = false) {
-        return this.getBezelImages(forceReload).map(p => {
-            const name = p.substring(p.lastIndexOf('\\') + 1);
-            return GdiUtils.stripKnownExt(name, MeterConstants.BEZEL_EXTS);
-        });
+        return this.getBezelImages(forceReload).map(p =>
+            GdiUtils.stripKnownExt(GdiUtils.basename(p), MeterConstants.BEZEL_EXTS)
+        );
     }
 
     resolveBezelPath(name) {
+        if (typeof name !== 'string' || !name) return null;
         const folder = GdiUtils.resolveProfilePath(this.properties.values.bezelFolder);
-        if (!folder || !name) return null;
+        if (!folder) return null;
         const cachedList = this.getBezelImages(false);
         const lower = name.toLowerCase();
 
         for (let i = 0; i < cachedList.length; i++) {
             const fullPath = cachedList[i];
-            const fileName = fullPath.substring(fullPath.lastIndexOf('\\') + 1);
+            const fileName = GdiUtils.basename(fullPath);
             const baseName = GdiUtils.stripKnownExt(fileName, MeterConstants.BEZEL_EXTS);
             if (fileName.toLowerCase() === lower || baseName.toLowerCase() === lower) {
                 return fullPath;
@@ -6531,7 +6775,7 @@ class LCDPeakMeter {
         return null;
     }
 
-    loadBezel() {
+    loadBezel(showMissingToast = false) {
         if (this.bezelBmp) {
             try { this.bezelBmp.Dispose(); } catch {}
             this.bezelBmp = null;
@@ -6540,31 +6784,25 @@ class LCDPeakMeter {
         this.bezelVersion++;
         this.invalidateCaches({ effect: true });
         if (!p.bezelEnabled || !p.bezelFile) return;
+
         const target = this.resolveBezelPath(p.bezelFile);
         if (target) {
             try {
                 const bmp = gdi.Image(target);
                 if (bmp && bmp.Width > 0 && bmp.Height > 0) {
                     this.bezelBmp = bmp;
-                } else {
-                    if (bmp) { try { bmp.Dispose(); } catch {} }
-                    this.properties.set('bezelEnabled', false, true);
-                    this.properties.set('bezelFile', '', true);
+                } else if (bmp) {
+                    try { bmp.Dispose(); } catch {}
                 }
             } catch {
                 this.bezelBmp = null;
-                this.properties.set('bezelEnabled', false, true);
-                this.properties.set('bezelFile', '', true);
             }
-        } else {
-            this.properties.set('bezelEnabled', false, true);
-            this.properties.set('bezelFile', '', true);
+        }
+
+        if (!this.bezelBmp && showMissingToast) {
+            this.showNotify(`Bezel not found: ${p.bezelFile}`);
         }
     }
-}
-
-function pSegmentsWithExtra(props) {
-    return props.segments + (props.extraSegments || 0);
 }
 
 // ============================================================================================
@@ -6577,7 +6815,10 @@ meter.ensureTimer();
 function on_paint(gr) { meter.onPaint(gr); }
 function on_size() { meter.onSize(); }
 function on_mouse_lbtn_down(x, y, mask) { meter.onMouseLbtnDown(x, y, mask); }
-function on_mouse_lbtn_dblclk(x, y, mask) { meter.toggleDisplayMode(); }
+function on_mouse_lbtn_dblclk(x, y, mask) {
+    if (panelState !== MeterConstants.LIFECYCLE.LIVE) return;
+    meter.toggleDisplayMode();
+}
 function on_mouse_rbtn_up(x, y, mask) { return meter.menu.show(x, y, mask); }
 function on_mouse_wheel(step) { return meter.onMouseWheel(step); }
 function on_mouse_lbtn_up() { meter.onMouseLbtnUp(); }
@@ -6623,50 +6864,45 @@ function on_playback_new_track(metadb) {
 }
 
 function on_colours_changed() {
-    if (panelState !== MeterConstants.LIFECYCLE.LIVE) return;
-    _segmentTableCache.clear();
-    if (meter) {
-        meter.invalidateCaches({ background: true, foreground: true, effect: true, spectrum: true, repaint: true });
-    }
+    // Panel uses ThemeManager themes exclusively (independent of DUI/CUI system colours).
 }
 
 function on_font_changed() {
     if (panelState !== MeterConstants.LIFECYCLE.LIVE) return;
     try { fonts.dispose(); } catch {}
     if (meter) {
-        meter.invalidateCaches({ background: true, repaint: true });
+        meter.meterBgCache.invalidate();
+        meter.invalidate();
     }
 }
 
 function on_notify_data(name, info) {
     if (panelState !== MeterConstants.LIFECYCLE.LIVE) return;
     if (name === 'LcdThemeSync' && info !== null && info !== undefined) {
-        const themeName = String(info);
-        if (!meter.properties.values.syncTheme) return; // Guarded by syncTheme toggle
-        if (meter.themes.names().includes(themeName) && meter.properties.values.theme !== themeName) {
-            meter.themes.clearPreview();
-            meter.properties.setTheme(themeName, meter.themes);
-            if (meter.properties.values.procBezelAccentSync) meter.procBezel.invalidate();
-            meter.invalidateCaches({ background: true, effect: true, foreground: true, spectrum: true, repaint: true });
-        }
+        meter.applySyncedTheme(String(info));
     }
 }
 
 function on_script_unload() {
     if (panelState === MeterConstants.LIFECYCLE.SHUTDOWN) return;
     panelState = MeterConstants.LIFECYCLE.SHUTDOWN;
-    if (meter?.properties) meter.properties.persistSync();
-    try { meter?.stop(); } catch {}
-    try { meter?.clearNotifyTimer(); } catch {}
-    try { meter?.segments?.dispose(); } catch {}
-    try { meter?.spectrumRenderer?.dispose(); } catch {}
-    try { meter?.effectCache?.dispose(); } catch {}
-    try { meter?.meterBgCache?.dispose(); } catch {}
-    try { meter?.spectrumBgCache?.dispose(); } catch {}
-    try { meter?.crtEngine?.dispose(); } catch {}
-    try { meter?.procBezel?.dispose(); } catch {}
-    try { meter?.bezelBmp?.Dispose(); } catch {}
-    if (meter) meter.bezelBmp = null;
+    if (typeof meter !== 'undefined' && meter) {
+        if (meter.properties) meter.properties.persistSync();
+        try { meter.stop(); } catch {}
+        try { meter.clearNotifyTimer(); } catch {}
+        meter.clearNotifyText();
+        meter.opacitySliderTarget = null;
+        meter.invalidateBezelCache();
+        try { meter.segments?.dispose(); } catch {}
+        try { meter.spectrumRenderer?.dispose(); } catch {}
+        try { meter.effectCache?.dispose(); } catch {}
+        try { meter.meterBgCache?.dispose(); } catch {}
+        try { meter.spectrumBgCache?.dispose(); } catch {}
+        try { meter.crtEngine?.dispose(); } catch {}
+        try { meter.procBezel?.dispose(); } catch {}
+        try { meter.bezelBmp?.Dispose(); } catch {}
+        meter.bezelBmp = null;
+    }
     _segmentTableCache.clear();
     _fftBundleCache.clear();
     try { fonts.dispose(); } catch {}
