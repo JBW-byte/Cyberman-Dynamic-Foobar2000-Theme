@@ -10,7 +10,7 @@
 
 It features a **dynamic colour scheme based on album artwork**, custom playback controls, multiple VU meter skins, and configurable spectrum and layout presets.
 
-> **Last updated:** 21 Dec 2026 OmniRack Theme added. Bug Fix's. Added MilkDrop2 and ESLyric. Updated componets. Script Rewrite upgrade. Bezel and overlay effects added to my scripts. +more
+> **Last updated:** 22 Dec 2026 OmniRack Theme added. Bug Fix's. Added MilkDrop2 and ESLyric. Updated componets. Script Rewrite upgrade. Bezel and overlay effects added to my scripts. +more
 
 ---
 
