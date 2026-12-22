@@ -1,7 +1,7 @@
 'use strict';
 
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Peakmeter V3.4 ======- \\
+		     // -======= SMP 64bit Peakmeter V3.5 ======- \\
 		    // -===== Peakmeter + Spectrum Analyzer ======- \\
  
     // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('SMP 64bit LCD Peak Meter VFX', { 
     author: 'L.E.D.', 
-    version: '3.4', 
+    version: '3.5', 
     features: { grab_focus: true } 
 });
 
@@ -593,7 +593,11 @@ class GradientStripCache {
     get(theme, span, onAlpha, style) {
         const sig = `${theme.active}|${theme.text}|${theme.warning}|${theme.subPeak}|${span}|${onAlpha}|${style}`;
         let strip = this.#map.get(sig);
-        if (strip) return strip;
+        if (strip) {
+            this.#map.delete(sig);
+            this.#map.set(sig, strip);
+            return strip;
+        }
 
         strip = buildGradientColourStrip(theme, span, onAlpha, style);
         if (this.#map.size >= 32) {
@@ -607,7 +611,12 @@ class GradientStripCache {
     getBitmap(theme, span, onAlpha, style, isVertical) {
         if (span <= 0) return null;
         const sig = `${theme.active}|${theme.text}|${theme.warning}|${theme.subPeak}|${span}|${onAlpha}|${style}|${isVertical ? 'V' : 'H'}`;
-        if (this.#bmpMap.has(sig)) return this.#bmpMap.get(sig);
+        if (this.#bmpMap.has(sig)) {
+            const cachedBmp = this.#bmpMap.get(sig);
+            this.#bmpMap.delete(sig);
+            this.#bmpMap.set(sig, cachedBmp);
+            return cachedBmp;
+        }
         if (this.#failedBmpKeys.has(sig)) return null;
 
         const strip = this.get(theme, span, onAlpha, style);
@@ -3140,16 +3149,15 @@ class ProceduralBezelEngine {
             maskBmp = gdi.CreateImage(w, h);
             if (!maskBmp || maskBmp.Width <= 0 || maskBmp.Height <= 0) throw new Error('Unable to create bezel mask buffer');
 
-            let fg = frameBmp.GetGraphics();
-            let mg = maskBmp.GetGraphics();
-            if (!fg || !mg) {
-                if (fg) { try { frameBmp.ReleaseGraphics(fg); } catch {} }
-                if (mg) { try { maskBmp.ReleaseGraphics(mg); } catch {} }
-                throw new Error('Unable to obtain bezel sub-graphics');
-            }
-
+            let fg = null;
+            let mg = null;
             let rad = Math.min(GdiUtils.scale(6), Math.floor(sw / 4), Math.floor(sh / 4));
             try {
+                fg = frameBmp.GetGraphics();
+                mg = maskBmp.GetGraphics();
+                if (!fg || !mg) {
+                    throw new Error('Unable to obtain bezel sub-graphics');
+                }
                 mg.FillSolidRect(0, 0, w, h, 0xFF000000);
                 mg.SetSmoothingMode(2);
 
@@ -5201,6 +5209,7 @@ class MenuManager {
                     rangeMenu.addItem(`${mr} dB to 0 dB`, () => {
                         this.main.properties.set('meterRange', mr);
                         this.main.properties.set('extraSegments', 0);
+                        this.main.properties.extraSegmentsPreFlat = 0;
                         this.main.invalidateCaches({ geometry: true, background: true, foreground: true });
                         this.main.left.reset();
                         this.main.right.reset();
@@ -5249,7 +5258,6 @@ class MenuManager {
         // 3. Appearance
         menu.addSubMenu('Appearance', (appearanceMenu) => {
             appearanceMenu.addSubMenu('CRT Mode', (crtM) => {
-                const glowPresets = [15, 35, 60, 85, 100];
                 const curvPresets = [0, 25, 50, 75, 100];
                 const bezPresets  = [6, 10, 16, 24];
 
@@ -5271,7 +5279,7 @@ class MenuManager {
                         });
                     }
                     this.main.opacitySliderTarget = 'CrtGlowLevel';
-                }, { radio: props.crtMode && props.crtGlow && !glowPresets.includes(props.crtGlowLevel) });
+                });
                 crtM.addItem('Top Glass Sheen', () => {
                     this.main.properties.set('crtGlare', !props.crtGlare);
                     this.main.applyCrtChange({ repaint: false });
@@ -5543,7 +5551,8 @@ class MenuManager {
                     const bezelNames = this.main.listBezelNames();
                     const hasBezelFolder = Boolean(bezelFolder && bezelFolder.trim() !== '');
                     const curFileClean = GdiUtils.stripKnownExt(props.bezelFile || '', MeterConstants.BEZEL_EXTS).toLowerCase();
-                    const currentIdx = (props.bezelEnabled && curFileClean)
+                    const bezelActive = Boolean(props.bezelEnabled && curFileClean);
+                    const currentIdx = bezelActive
                         ? bezelNames.findIndex(n => GdiUtils.stripKnownExt(n, MeterConstants.BEZEL_EXTS).toLowerCase() === curFileClean)
                         : -1;
 
@@ -5553,14 +5562,14 @@ class MenuManager {
                             this.main.properties.set('bezelFile', bezelNames[0]);
                         }
                         this.main.loadBezel(true);
-                    }, { checked: props.bezelEnabled });
+                    }, { checked: bezelActive });
                     bezelMenu.addSeparator();
 
                     bezelMenu.addItem('None (No Bezel)', () => {
                         this.main.properties.set('bezelEnabled', false);
                         this.main.properties.set('bezelFile', '');
                         this.main.loadBezel();
-                    }, { radio: currentIdx < 0 });
+                    }, { radio: !bezelActive });
 
                     bezelNames.forEach((name, i) => {
                         bezelMenu.addItem(name, () => {
@@ -6026,6 +6035,7 @@ class LCDPeakMeter {
         if (this.#notifyTimer) window.ClearTimeout(this.#notifyTimer);
         this.#notifyTimer = window.SetTimeout(() => {
             this.#notifyTimer = null;
+            if (panelState !== MeterConstants.LIFECYCLE.LIVE) return;
             this.#notifyText = '';
             this.invalidate();
         }, 1500);
@@ -6303,6 +6313,7 @@ class LCDPeakMeter {
         const layout = props.layout;
 
         if (width < 30 || height < 30) {
+            this.stop();
             gr.FillSolidRect(0, 0, width, height, theme.background);
             this.performance.endPaint(paintStart);
             return;

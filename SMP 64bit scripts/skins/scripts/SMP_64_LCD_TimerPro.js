@@ -1,6 +1,6 @@
 'use strict';
 		   // ======== AUTHOR L.E.D. AI ASSISTED ======== \\
-		  // ======== SMP 64bit LCD TimerPro v3.3 ========= \\
+		  // ======== SMP 64bit LCD TimerPro v3.4 ========= \\
 	     // ====== LCD Timer + CRT Mode + Proc Bezels ===== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit LCD TimerPro', { 
     author: 'L.E.D.', 
-    version: '3.3', 
+    version: '3.4', 
     features: { grab_focus: true } 
 });
 
@@ -2449,16 +2449,15 @@ class ProceduralBezelEngine {
             maskBmp = gdi.CreateImage(w, h);
             if (!maskBmp || maskBmp.Width <= 0 || maskBmp.Height <= 0) throw new Error('Unable to create bezel mask buffer');
 
-            let fg = frameBmp.GetGraphics();
-            let mg = maskBmp.GetGraphics();
-            if (!fg || !mg) {
-                if (fg) { try { frameBmp.ReleaseGraphics(fg); } catch {} }
-                if (mg) { try { maskBmp.ReleaseGraphics(mg); } catch {} }
-                throw new Error('Unable to obtain bezel sub-graphics');
-            }
-
+            let fg = null;
+            let mg = null;
             let rad = Math.min(GdiUtils.scale(6), Math.floor(sw / 4), Math.floor(sh / 4));
             try {
+                fg = frameBmp.GetGraphics();
+                mg = maskBmp.GetGraphics();
+                if (!fg || !mg) {
+                    throw new Error('Unable to obtain bezel sub-graphics');
+                }
                 mg.FillSolidRect(0, 0, w, h, 0xFF000000);
                 mg.SetSmoothingMode(2);
 
@@ -3684,7 +3683,10 @@ class LcdTimerController {
         if (this.#lifecycle !== LcdTimerController.LIFECYCLE.LIVE || !window.IsVisible) return;
         const w = window.Width;
         const h = window.Height;
-        if (!gr || w <= 0 || h <= 0) return;
+        if (!gr || w <= 0 || h <= 0) {
+            this.stopTimers();
+            return;
+        }
 
         if (this.#wasHidden) {
             this.#wasHidden = false;
@@ -4702,7 +4704,6 @@ class LcdTimerController {
             appM.addSeparator();
 
             appM.addSubMenu('CRT Mode', (crtM) => {
-                const glowPresets = [15, 35, 60, 85, 100];
                 const curvPresets = [0, 25, 50, 75, 100];
                 const bezPresets  = [6, 10, 16, 24];
 
@@ -4725,7 +4726,7 @@ class LcdTimerController {
                     }
                     this.#positionAdjustMode = null;
                     this.#opacityTarget = 'CrtGlowLevel';
-                }, { radio: cfg.crtMode && cfg.crtGlow && !glowPresets.includes(cfg.crtGlowLevel) });
+                });
                 crtM.addItem('Top Glass Sheen', () => {
                     cfg.crtGlare = !cfg.crtGlare;
                     this.applyCrtChange({ repaint: false });
@@ -5013,6 +5014,12 @@ class LcdTimerController {
                 });
 
                 frameM.addSubMenu('Bezel / Overlay', (bzM) => {
+                    const curClean = this.#stripBezelExt(cfg.bezelFile).toLowerCase();
+                    const bezelActive = Boolean(cfg.bezelEnabled && curClean);
+                    const curBzIdx = bezelActive
+                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
+                        : -1;
+
                     bzM.addItem('Enable Bezel Frame', () => {
                         cfg.bezelEnabled = !cfg.bezelEnabled;
                         if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
@@ -5020,19 +5027,15 @@ class LcdTimerController {
                         }
                         this.loadBezel(true);
                         this.saveAll();
-                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
+                    }, { checked: bezelActive });
 
                     bzM.addSeparator();
-                    const curClean = this.#stripBezelExt(cfg.bezelFile).toLowerCase();
-                    const curBzIdx = (cfg.bezelEnabled && curClean)
-                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
-                        : -1;
 
                     bzM.addItem('None (No Bezel)', () => {
                         cfg.bezelEnabled = false;
                         cfg.bezelFile = '';
                         this.loadBezel();
-                    }, { radio: curBzIdx === -1 });
+                    }, { radio: !bezelActive });
 
                     if (bezelNames.length > 0) {
                         bzM.addSeparator();

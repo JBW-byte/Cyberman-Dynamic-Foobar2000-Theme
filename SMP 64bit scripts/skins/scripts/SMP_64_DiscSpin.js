@@ -1,6 +1,6 @@
 ﻿'use strict';
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Disc Spin V6.4 =======- \\
+		     // -======= SMP 64bit Disc Spin V6.5 =======- \\
 		    // -====== Spins Disc + Artwork + Cover ======- \\
 
     // ===================*** Foobar2000 64bit ***================== \\
@@ -19,7 +19,7 @@
 
 window.DefineScript('SMP 64bit Disc Spin', { 
     author: 'L.E.D.', 
-    version: '6.4',
+    version: '6.5',
     features: { grab_focus: true } 
 });
 
@@ -994,7 +994,7 @@ class ProceduralDiscEngine {
 
     loadCenterRim(size, rimPath) {
         if (size <= 0 || !rimPath || !utils.IsFile(rimPath)) return null;
-        const key = `rim:${size}`;
+        const key = `rim:${size}:${rimPath.toLowerCase()}`;
         if (this.#rimCache.has(key)) return this.#rimCache.get(key);
 
         let raw = null;
@@ -2179,15 +2179,14 @@ class ProceduralBezelEngine {
             maskBmp = gdi.CreateImage(w, h);
             if (!maskBmp) throw new Error('Unable to create bezel mask buffer');
 
-            let fg = frameBmp.GetGraphics();
-            let mg = maskBmp.GetGraphics();
-            if (!fg || !mg) {
-                if (fg) { try { frameBmp.ReleaseGraphics(fg); } catch {} }
-                if (mg) { try { maskBmp.ReleaseGraphics(mg); } catch {} }
-                throw new Error('Unable to obtain bezel sub-graphics');
-            }
-
+            let fg = null;
+            let mg = null;
             try {
+                fg = frameBmp.GetGraphics();
+                mg = maskBmp.GetGraphics();
+                if (!fg || !mg) {
+                    throw new Error('Unable to obtain bezel sub-graphics');
+                }
                 mg.FillSolidRect(0, 0, w, h, 0xFF000000);
                 mg.SetSmoothingMode(2);
 
@@ -4434,7 +4433,10 @@ class DiscSpinController {
     onPaint(gr) {
         if (this.#lifecycle !== DiscSpinController.LIFECYCLE.LIVE || !window.IsVisible) return;
         const w = window.Width, h = window.Height;
-        if (!gr || w <= 0 || h <= 0) return;
+        if (!gr || w <= 0 || h <= 0) {
+            this.stopSpinTimer();
+            return;
+        }
 
         if (this.#wasHidden) {
             this.#wasHidden = false;
@@ -5314,6 +5316,12 @@ class DiscSpinController {
                 });
 
                 frameM.addSubMenu('Bezel / Overlay', (bzM) => {
+                    const curClean = GdiUtils.stripKnownExt(cfg.bezelFile || '', DiscSpinController.BEZEL_EXTS).toLowerCase();
+                    const bezelActive = Boolean(cfg.bezelEnabled && curClean);
+                    const currentBzIdx = bezelActive
+                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
+                        : -1;
+
                     bzM.addItem('Enable Bezel Frame', () => {
                         cfg.bezelEnabled = !cfg.bezelEnabled;
                         if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
@@ -5321,20 +5329,16 @@ class DiscSpinController {
                         }
                         this.loadBezel();
                         this.#rebuildOverlay();
-                    }, { checked: cfg.bezelEnabled });
+                    }, { checked: bezelActive });
 
                     bzM.addSeparator();
-                    const curClean = GdiUtils.stripKnownExt(cfg.bezelFile || '', DiscSpinController.BEZEL_EXTS).toLowerCase();
-                    const currentBzIdx = (cfg.bezelEnabled && curClean)
-                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
-                        : -1;
 
                     bzM.addItem('None (No Bezel)', () => {
                         cfg.bezelEnabled = false;
                         cfg.bezelFile = '';
                         this.loadBezel();
                         this.#rebuildOverlay();
-                    }, { radio: currentBzIdx === -1 });
+                    }, { radio: !bezelActive });
 
                     if (bezelNames.length > 0) {
                         bzM.addSeparator();

@@ -1,6 +1,6 @@
 ﻿'use strict';
 		   // ============== AUTHOR L.E.D. ============== \\
-		  // ==-== Panel Artwork and Trackinfo v5.6 ==-== \\
+		  // ==-== Panel Artwork and Trackinfo v5.7 ==-== \\
          // === Staged Resize + CRT Mode + Proc Bezels == \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit PanelArt', { 
     author: 'L.E.D.', 
-    version: '5.6',
+    version: '5.7',
     features: { grab_focus: true } 
 });
 
@@ -1832,16 +1832,15 @@ class ProceduralBezelEngine {
             maskBmp  = gdi.CreateImage(w, h);
             if (!frameBmp || !maskBmp) throw new Error('Unable to create bezel buffers');
 
-            let fg = frameBmp.GetGraphics();
-            let mg = maskBmp.GetGraphics();
-            if (!fg || !mg) {
-                if (fg) { try { frameBmp.ReleaseGraphics(fg); } catch {} }
-                if (mg) { try { maskBmp.ReleaseGraphics(mg); } catch {} }
-                throw new Error('Unable to obtain bezel sub-graphics');
-            }
-
+            let fg = null;
+            let mg = null;
             let rad = Math.min(GdiUtils.scale(6), Math.floor(sw / 4), Math.floor(sh / 4));
             try {
+                fg = frameBmp.GetGraphics();
+                mg = maskBmp.GetGraphics();
+                if (!fg || !mg) {
+                    throw new Error('Unable to obtain bezel sub-graphics');
+                }
                 mg.FillSolidRect(0, 0, w, h, 0xFF000000);
                 mg.SetSmoothingMode(2);
 
@@ -4436,7 +4435,7 @@ class PanelArtController {
 
     #stopSlideTimerOnly() {
         if (this.#slideTimer) {
-            window.ClearInterval(this.#slideTimer);
+            window.ClearTimeout(this.#slideTimer);
             this.#slideTimer = null;
         }
     }
@@ -4456,28 +4455,21 @@ class PanelArtController {
 
         this.#slideWasHidden = false;
 
-        let elapsed = 0;
-
-        this.#slideTimer = window.SetInterval(() => {
+        this.#slideTimer = window.SetTimeout(() => {
+            this.#slideTimer = null;
             if (this.#lifecycle !== PanelArtController.LIFECYCLE.LIVE ||
                 !this.config.slideMode) {
-                this.#stopSlideTimerOnly();
                 return;
             }
 
             if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
                 this.#slideWasHidden = true;
-                this.#stopSlideTimerOnly();
                 return;
             }
 
-            elapsed += 1000;
-
-            if (elapsed >= 12000) {
-                elapsed = 0;
-                this.#pickNextSlide();
-            }
-        }, 1000);
+            this.#pickNextSlide();
+            this.#startSlideInterval();
+        }, 12000);
     }
 
     #syncSlideVisibility() {
@@ -5819,6 +5811,12 @@ class PanelArtController {
                 });
 
                 frameM.addSubMenu('Bezel / Overlay (PNG)', (bezelM) => {
+                    const curClean = this.#stripBezelExt(cfg.bezelFile).toLowerCase();
+                    const bezelActive = Boolean(cfg.bezelEnabled && curClean);
+                    const selIdx = bezelActive
+                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
+                        : -1;
+
                     bezelM.addItem('Enable Bezel Frame', () => {
                         cfg.bezelEnabled = !cfg.bezelEnabled;
                         if (cfg.bezelEnabled && !cfg.bezelFile && bezelNames.length > 0) {
@@ -5827,13 +5825,9 @@ class PanelArtController {
                         this.loadBezel();
                         this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
                         this.#rebuildOverlay();
-                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile) });
+                    }, { checked: bezelActive });
 
                     bezelM.addSeparator();
-                    const curClean = this.#stripBezelExt(cfg.bezelFile).toLowerCase();
-                    const selIdx = (cfg.bezelEnabled && curClean)
-                        ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
-                        : -1;
 
                     bezelM.addItem('None (No Bezel)', () => {
                         cfg.bezelEnabled = false;
@@ -5841,7 +5835,7 @@ class PanelArtController {
                         this.loadBezel();
                         this.#dirtyFlags |= PanelArtController.DIRTY.OVERLAY;
                         this.#rebuildOverlay();
-                    }, { radio: selIdx === -1 });
+                    }, { radio: !bezelActive });
 
                     bezelNames.forEach((name, bi) => {
                         const shortName = name.length > 42 ? `...${name.substring(name.length - 39)}` : name;
@@ -6493,7 +6487,7 @@ class PanelArtController {
         if (this.#initTimer)          { window.ClearTimeout(this.#initTimer);          this.#initTimer = null; }
         if (this.#repaintTimer)       { window.ClearTimeout(this.#repaintTimer);       this.#repaintTimer = null; }
         if (this.#glitchTimer)        { window.ClearInterval(this.#glitchTimer);       this.#glitchTimer = null; }
-        if (this.#slideTimer)         { window.ClearInterval(this.#slideTimer);        this.#slideTimer = null; }
+        if (this.#slideTimer)         { window.ClearTimeout(this.#slideTimer);         this.#slideTimer = null; }
         if (this.#saveTimeout)        { window.ClearTimeout(this.#saveTimeout);        this.#saveTimeout = null; }
         if (this.#bezelNotifyTimeout) { window.ClearTimeout(this.#bezelNotifyTimeout); this.#bezelNotifyTimeout = null; }
         if (this.#pendingSearchTimer) { window.ClearTimeout(this.#pendingSearchTimer); this.#pendingSearchTimer = null; }

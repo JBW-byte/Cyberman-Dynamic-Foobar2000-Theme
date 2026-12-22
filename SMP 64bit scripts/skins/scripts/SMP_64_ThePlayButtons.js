@@ -1,7 +1,7 @@
 'use strict';
 
            // ============== AUTHOR L.E.D. ============== \\
-          // ==-== 	  Audio PlayBack Buttons v3.2    ==-== \\
+          // ==-== 	  Audio PlayBack Buttons v3.3    ==-== \\
          // ========== PlayBack and Custom Sets =========== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('Playback Buttons Pro', { 
     author: 'L.E.D.', 
-    version: '3.2', 
+    version: '3.3', 
     features: { grab_focus: true } 
 });
 
@@ -2023,11 +2023,13 @@ class PlayButtonsController {
         const m = new MenuBuilder();
         let dirty = false;
 
-        const commitStyle = (reload = false, invalidateScaled = false) => {
+        const commitStyle = (reload = false, invalidateScaled = false, fallbackOnly = false) => {
             if (reload) {
                 this.reloadAssets();
             } else if (invalidateScaled) {
-                for (const item of this.#items) item.invalidateScaledCache();
+                for (const item of this.#items) {
+                    if (!fallbackOnly || item.usesFallback) item.invalidateScaledCache();
+                }
             }
             this.saveStyleConfig(cfg.buttonStyle);
             dirty = true;
@@ -2160,7 +2162,7 @@ class PlayButtonsController {
                         const next = (picked | 0xFF000000) >>> 0;
                         if (next !== cfg[key]) {
                             SettingsSchema.setField(cfg, key, next);
-                            commitStyle(key !== 'bgColor', key === 'bgColor');
+                            commitStyle(key !== 'bgColor', key === 'bgColor', key === 'bgColor');
                         }
                     }
                 };
@@ -2175,7 +2177,7 @@ class PlayButtonsController {
                 col.addSeparator();
                 col.addItem('Enable Background Colour', () => {
                     SettingsSchema.setField(cfg, 'useBgColor', !cfg.useBgColor);
-                    commitStyle(false, true);
+                    commitStyle(false, true, true);
                 }, { checked: cfg.useBgColor });
                 col.addItem('Set Background Color...', () => pickColor('bgColor'), { disabled: !cfg.useBgColor });
             });
@@ -2184,35 +2186,36 @@ class PlayButtonsController {
                 frameM.addSubMenu('Bezel / Overlay', (bez) => {
                     const bezelNamesList = this.listBezelNames();
                     const curClean = this.#stripBezelExt(cfg.bezelFile).toLowerCase();
-                    const selIdx = (cfg.bezelEnabled && curClean)
+                    const bezelActive = Boolean(cfg.bezelEnabled && curClean);
+                    const selIdx = bezelActive
                         ? bezelNamesList.findIndex(n => n.toLowerCase() === curClean)
                         : -1;
 
                     bez.addItem('Enable Bezel Frame', () => {
-                        cfg.bezelEnabled = !cfg.bezelEnabled;
+                        SettingsSchema.setField(cfg, 'bezelEnabled', !cfg.bezelEnabled);
                         if (cfg.bezelEnabled && !cfg.bezelFile && bezelNamesList.length > 0) {
-                            cfg.bezelFile = bezelNamesList[0];
+                            SettingsSchema.setField(cfg, 'bezelFile', bezelNamesList[0]);
                         }
                         this.loadBezel(true);
                         this.saveBezelConfig();
                         dirty = true;
-                    }, { checked: Boolean(cfg.bezelEnabled && cfg.bezelFile), disabled: !cfg.bezelFile && bezelNamesList.length === 0 });
+                    }, { checked: bezelActive, disabled: !cfg.bezelFile && bezelNamesList.length === 0 });
                     bez.addSeparator();
 
                     bez.addItem('None (No Bezel)', () => {
                         if (cfg.bezelEnabled || cfg.bezelFile) {
-                            cfg.bezelEnabled = false;
-                            cfg.bezelFile = '';
+                            SettingsSchema.setField(cfg, 'bezelEnabled', false);
+                            SettingsSchema.setField(cfg, 'bezelFile', '');
                             this.loadBezel();
                             this.saveBezelConfig();
                             dirty = true;
                         }
-                    }, { radio: selIdx === -1 });
+                    }, { radio: !bezelActive });
 
                     bezelNamesList.forEach((name, bi) => {
                         bez.addItem(name, () => {
-                            cfg.bezelEnabled = true;
-                            cfg.bezelFile = name;
+                            SettingsSchema.setField(cfg, 'bezelEnabled', true);
+                            SettingsSchema.setField(cfg, 'bezelFile', name);
                             this.loadBezel(true);
                             this.saveBezelConfig();
                             dirty = true;
@@ -2227,7 +2230,7 @@ class PlayButtonsController {
                             const cleaned = GdiUtils.sanitizePath(f);
                             const resolved = this.resolveProfileFolder(cleaned);
                             if (resolved && utils.IsDirectory(resolved)) {
-                                cfg.bezelFolder = cleaned;
+                                SettingsSchema.setField(cfg, 'bezelFolder', cleaned);
                                 this.#cachedBezelImages = null;
                                 this.#cachedBezelFolder = null;
                                 this.loadBezel(true);

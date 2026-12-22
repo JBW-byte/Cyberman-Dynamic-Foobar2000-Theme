@@ -2,7 +2,7 @@
 
 /*
  * ==============================================================================================
- * SMP 64bit Library Omni v2.5 (Production Hardened, Zero-Idle & CRT Retro Architecture)
+ * SMP 64bit Library Omni v2.6 (Production Hardened, Zero-Idle & CRT Retro Architecture)
  * Unified Virtualized Library Tree Surface with Multi-Disc, Subfolder Aggregation & CRT FX
  * Production Release for foobar2000 v2+ x64 (Spider Monkey Panel)
  * ==============================================================================================
@@ -18,7 +18,7 @@
 
 window.DefineScript('Library_Omni', {
     author: 'L.E.D.',
-    version: '2.5',
+    version: '2.6',
     features: { grab_focus: true, drag_n_drop: true }
 });
 
@@ -3133,20 +3133,9 @@ class DiskTreeCacheManager {
                 }
                 if (utils.IsFile(bakFile)) utils.RemovePath(bakFile);
             } else {
-                let fso = null;
-                try { fso = new ActiveXObject('Scripting.FileSystemObject'); } catch {}
-                if (fso) {
-                    if (fso.FileExists(mainFile)) {
-                        if (fso.FileExists(bakFile)) fso.DeleteFile(bakFile, true);
-                        fso.MoveFile(mainFile, bakFile);
-                    }
-                    fso.MoveFile(tmpFile, mainFile);
-                    if (fso.FileExists(bakFile)) fso.DeleteFile(bakFile, true);
-                } else {
-                    utils.WriteTextFile(mainFile, json, false);
-                    if (typeof utils.RemovePath === 'function' && utils.IsFile(tmpFile)) {
-                        utils.RemovePath(tmpFile);
-                    }
+                utils.WriteTextFile(mainFile, json, false);
+                if (typeof utils.RemovePath === 'function' && utils.IsFile(tmpFile)) {
+                    utils.RemovePath(tmpFile);
                 }
             }
 
@@ -5319,7 +5308,7 @@ class ContextMenuManager {
                 fontsMenu.addSubMenu('Font Family', (fontFamilyMenu) => {
                     const isCustomFontActive = s.fontFamily === s.customFont && Boolean(s.customFont);
                     ThemeManager.FONT_FAMILIES.forEach((f) => {
-                        fontFamilyMenu.addItem(GdiUtils.escapeMenuLabel(f), () => {
+                        fontFamilyMenu.addItem(f, () => {
                             s.fontFamily = f;
                             c.sm.setNow(SettingsManager.PROPERTY_KEYS.FONT, s.fontFamily);
                             c.saveStyleConfig(s.style);
@@ -5328,7 +5317,7 @@ class ContextMenuManager {
                         }, { radio: !isCustomFontActive && s.fontFamily === f });
                     });
                     fontFamilyMenu.addSeparator();
-                    fontFamilyMenu.addItem(`Custom: ${GdiUtils.escapeMenuLabel(s.customFont || 'none')}...`, () => {
+                    fontFamilyMenu.addItem(`Custom: ${s.customFont || 'none'}...`, () => {
                         const input = GdiUtils.prompt('Enter font name:', 'Custom Font', s.customFont || s.fontFamily);
                         if (isShut()) return;
                         if (input !== null && input.trim()) {
@@ -5559,7 +5548,7 @@ class ContextMenuManager {
                 frameMenu.addSubMenu('Procedural Bezel', (procM) => {
                     ProceduralBezelEngine.PRESET_NAMES.forEach((name, i) => {
                         if (i === 1 || i === 5 || i === 10 || i === 14) procM.addSeparator();
-                        procM.addItem(GdiUtils.escapeMenuLabel(name), () => {
+                        procM.addItem(name, () => {
                             s.procBezelMode = i;
                             c.sm.setNow('Omni.ProcBezelMode', i);
                             c.procBezel.invalidate();
@@ -5647,7 +5636,8 @@ class ContextMenuManager {
                 frameMenu.addSubMenu('Bezel / Overlay', (bezelM) => {
                     const bezelNames = c.bezelEngine.listBezelNames();
                     const curClean = c.bezelEngine.stripExt(c.bezelEngine.fileName).toLowerCase();
-                    const selIdx = (c.bezelEngine.enabled && curClean)
+                    const bezelActive = Boolean(c.bezelEngine.enabled && curClean);
+                    const selIdx = bezelActive
                         ? bezelNames.findIndex(n => n.toLowerCase() === curClean)
                         : -1;
                     const onLoad = () => c.requestRepaint();
@@ -5660,7 +5650,7 @@ class ContextMenuManager {
                         c.bezelEngine.loadBezel(c.imgLoader, onLoad, isShut);
                         c.saveBezelConfig();
                         c.requestRepaint();
-                    }, { checked: Boolean(c.bezelEngine.enabled && c.bezelEngine.fileName) });
+                    }, { checked: bezelActive });
                     bezelM.addSeparator();
 
                     bezelM.addItem('None (No Bezel)', () => {
@@ -5669,11 +5659,11 @@ class ContextMenuManager {
                         c.bezelEngine.loadBezel(c.imgLoader, onLoad, isShut);
                         c.saveBezelConfig();
                         c.requestRepaint();
-                    }, { radio: selIdx === -1 });
+                    }, { radio: !bezelActive });
 
                     bezelNames.forEach((name, bi) => {
                         const shortName = name.length > 42 ? `...${name.substring(name.length - 39)}` : name;
-                        bezelM.addItem(GdiUtils.escapeMenuLabel(shortName), () => {
+                        bezelM.addItem(shortName, () => {
                             c.bezelEngine.enabled = true;
                             c.bezelEngine.fileName = name;
                             c.bezelEngine.loadBezel(c.imgLoader, onLoad, isShut);
@@ -5810,7 +5800,7 @@ class ContextMenuManager {
                 artMenu.addSeparator();
                 c.customFolders.forEach((f, i) => {
                     const shortName = f.length > 45 ? `...${f.substring(f.length - 42)}` : f;
-                    artMenu.addItem(`Remove: ${GdiUtils.escapeMenuLabel(shortName)}`, () => {
+                    artMenu.addItem(`Remove: ${shortName}`, () => {
                         c.customFolders.splice(i, 1);
                         c.saveCustomFolders();
                         refreshArt();
