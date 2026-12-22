@@ -183,7 +183,7 @@ Procedural Bezels, CRT ModeMask. Major ReWrite. Bezel and Overlay Support. Theme
 </details>
 
 <details>
-<summary><strong>LCD Peakmeter</strong> — Updated 20 Dec 2026 V3.3</summary>
+<summary><strong>LCD Peakmeter</strong> — Updated 22 Dec 2026 V3.4</summary>
 
 ### Update Overview
 Performance improvements. Procedural Bezels, CRT Mode. Major ReWrite. Bezel and Overlay Support. Theme sync fix, bug fix's.
