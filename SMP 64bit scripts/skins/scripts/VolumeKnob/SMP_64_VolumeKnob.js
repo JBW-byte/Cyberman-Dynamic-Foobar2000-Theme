@@ -1,7 +1,7 @@
 'use strict';
 
 		  // ======= AUTHOR L.E.D. (AI-assisted) ========\\
-		 // ========  SMP 64bit Volume Knob V5.5  ========\\
+		 // ========  SMP 64bit Volume Knob V5.7  ========\\
 		// ======= Custom Theme Creator + JSON I/O ========\\
 
  // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('Volume Knob', { 
     author: 'L.E.D.', 
-    version: '5.5',
+    version: '5.7',
     features: { grab_focus: true } 
 });
 
@@ -120,6 +120,23 @@ class GdiUtils {
         }
     }
 
+    static measureTextWidth(gr, text, font, fallbackW = 0) {
+        if (!gr || !font) return fallbackW;
+        const s = String(text ?? '');
+        if (!s) return 0;
+        if (typeof gr.CalcTextWidth === 'function') {
+            try {
+                const w = gr.CalcTextWidth(s, font);
+                if (Number.isFinite(w) && w >= 0) return Math.ceil(w);
+            } catch {}
+        }
+        try {
+            const info = gr.MeasureString(s, font, 0, 0, 10000, 10000);
+            if (info && Number.isFinite(info.Width) && info.Width >= 0) return Math.ceil(info.Width);
+        } catch {}
+        return fallbackW;
+    }
+
     static to2DPoints(pts) {
         if (!Array.isArray(pts) || pts.length === 0) return [];
         if (Array.isArray(pts[0])) return pts;
@@ -199,7 +216,7 @@ class MenuBuilder {
         );
 
         // Only radio items use the mutual-exclusion bullet
-        if (opts.radio) {
+        if (opts.radio && !opts.checked) {
             this.#menu.CheckMenuRadioItem(id, id, id);
         }
 
@@ -341,7 +358,9 @@ class VolumeConstants {
 // 3. ASSET MANAGER & IMAGE CACHE
 // ============================================================================================
 class AssetManager {
+    static MAX_IMAGES = 16;
     #images = new Map();
+    #failedPaths = new Set();
     #availableFiles = null;
 
     constructor() {
@@ -355,12 +374,13 @@ class AssetManager {
         if (this.#availableFiles !== null && !forceRefresh) return this.#availableFiles;
 
         const files = [];
-        const exts = ['.png', '.jpg', '.jpeg', '.bmp', '.webp'];
+        const exts = ['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp'];
         const cleanDir = GdiUtils.sanitizePath(VolumeConstants.IMG_DIR);
+        const sep = cleanDir.endsWith('\\') ? '' : '\\';
 
         if (typeof utils.Glob === 'function' && utils.IsDirectory(cleanDir)) {
             try {
-                const all = utils.Glob(`${cleanDir}\\*.*`);
+                const all = utils.Glob(`${cleanDir}${sep}*.*`);
                 if (Array.isArray(all)) {
                     for (const full of all) {
                         if (typeof full !== 'string') continue;
@@ -380,15 +400,38 @@ class AssetManager {
     }
 
     getImage(path) {
-        if (!path || !utils.IsFile(path)) return null;
-        if (this.#images.has(path)) return this.#images.get(path);
-        try {
-            const img = gdi.Image(path);
-            if (img) this.#images.set(path, img);
-            return img;
-        } catch {
+        if (!path || typeof path !== 'string') return null;
+        if (this.#images.has(path)) {
+            const cached = this.#images.get(path);
+            this.#images.delete(path);
+            this.#images.set(path, cached);
+            return cached;
+        }
+        if (this.#failedPaths.has(path)) return null;
+        if (!utils.IsFile(path)) {
+            this.#failedPaths.add(path);
             return null;
         }
+        let img = null;
+        try {
+            img = gdi.Image(path);
+            if (img && img.Width > 0 && img.Height > 0) {
+                this.#images.set(path, img);
+                while (this.#images.size > AssetManager.MAX_IMAGES) {
+                    const oldestKey = this.#images.keys().next().value;
+                    if (oldestKey === path) break;
+                    const evicted = this.#images.get(oldestKey);
+                    this.#images.delete(oldestKey);
+                    if (evicted?.Dispose) { try { evicted.Dispose(); } catch {} }
+                }
+                return img;
+            }
+            if (img?.Dispose) { try { img.Dispose(); } catch {} }
+        } catch {
+            if (img?.Dispose) { try { img.Dispose(); } catch {} }
+        }
+        this.#failedPaths.add(path);
+        return null;
     }
 
     clear() {
@@ -396,6 +439,7 @@ class AssetManager {
             if (img?.Dispose) { try { img.Dispose(); } catch {} }
         }
         this.#images.clear();
+        this.#failedPaths.clear();
         this.#availableFiles = null;
     }
 }
@@ -511,7 +555,7 @@ class ThemeManager {
     get customThemes() { return this.#customThemes; }
     
     updateDraft(key, packed) { 
-        this.draftTheme[key] = (Number(packed) >>> 0); 
+        this.draftTheme[key] = (0xFF000000 | (Number(packed) >>> 0)) >>> 0; 
         this.saveDraftToProperties();
     }
     
@@ -567,9 +611,9 @@ class ThemeManager {
             if (Array.isArray(parsed)) {
                 for (let i = 0; i < parsed.length; i++) {
                     const d = parsed[i];
-                    if (!d || !d.name) continue;
+                    if (!d || typeof d !== 'object' || !d.name) continue;
                     const name = String(d.name).trim();
-                    if (this.isBuiltin(name) || name === '~Preview') continue;
+                    if (!name || this.isBuiltin(name) || name === '~Preview') continue;
                     const t = this.makeTheme(name, d.bg, d.knob, d.inner, d.tick, d.marker, d.settings || null);
                     t.custom = true;
                     this.addOrUpdate(t, false);
@@ -579,9 +623,17 @@ class ThemeManager {
     }
 
     makeTheme(name, bg, knob, inner, tick, marker, settings = null) {
-        const pack = (v) => Array.isArray(v) 
-            ? GdiUtils.RGB(GdiUtils.clamp(Number(v[0])||0, 0, 255), GdiUtils.clamp(Number(v[1])||0, 0, 255), GdiUtils.clamp(Number(v[2])||0, 0, 255))
-            : (Number(v) >>> 0);
+        const pack = (v) => {
+            if (Array.isArray(v) && v.length >= 3) {
+                return GdiUtils.RGB(
+                    GdiUtils.clamp(Number(v[0]) || 0, 0, 255),
+                    GdiUtils.clamp(Number(v[1]) || 0, 0, 255),
+                    GdiUtils.clamp(Number(v[2]) || 0, 0, 255)
+                );
+            }
+            const n = Number(v);
+            return Number.isFinite(n) ? ((0xFF000000 | n) >>> 0) : GdiUtils.RGB(32, 32, 32);
+        };
 
         return { 
             name: String(name).trim(), 
@@ -596,7 +648,7 @@ class ThemeManager {
     names()   { return this.#themes.map(t => t.name); }
     isBuiltin(name) { return ThemeManager.BUILTIN_DEFS.some(b => b.name === name); }
 
-    removeCustom(name, propertyManager = null) {
+    removeCustom(name, propertyManager = null, persist = true) {
         const t = this.#themeMap.get(name);
         if (!t) return { ok: false, error: `Theme "${name}" not found.` };
         if (!t.custom) return { ok: false, error: `Theme "${name}" is not a custom theme.` };
@@ -606,8 +658,17 @@ class ThemeManager {
         const iCustom = this.#customThemes.indexOf(t);
         if (iCustom !== -1) this.#customThemes.splice(iCustom, 1);
         this.#themeMap.delete(name);
-        this.saveCustomThemesToProperties(propertyManager);
+        if (persist) this.saveCustomThemesToProperties(propertyManager);
         return { ok: true, name };
+    }
+
+    clearCustomThemes() {
+        for (const t of this.#customThemes) {
+            const idx = this.#themes.indexOf(t);
+            if (idx !== -1) this.#themes.splice(idx, 1);
+            this.#themeMap.delete(t.name);
+        }
+        this.#customThemes.length = 0;
     }
 
     addOrUpdate(t, persist = true, propertyManager = null) {
@@ -672,6 +733,7 @@ class ThemeManager {
         }
 
         let added = 0, updated = 0, errors = [];
+        const loadedNames = [];
         if (themeArray) {
             for (let i = 0; i < themeArray.length; i++) {
                 const d = themeArray[i];
@@ -682,6 +744,7 @@ class ThemeManager {
 
                 const t = this.makeTheme(name, d.bg, d.knob, d.inner, d.tick, d.marker, d.settings || null);
                 t.custom = true;
+                loadedNames.push(name);
                 if (this.#themeMap.has(name)) {
                     const oldTheme = this.#themeMap.get(name);
                     const idx = this.#themes.indexOf(oldTheme);
@@ -723,6 +786,7 @@ class ThemeManager {
             ok, 
             count: added + updated, 
             settingsCount, 
+            loadedNames,
             error: errors.length ? errors.join('\n') : null, 
             summary: `Loaded from: ${sourceLabel}\nThemes added: ${added}  updated: ${updated}${settingsCount ? `\nSettings restored: ${settingsCount}` : ''}` 
         };
@@ -742,6 +806,9 @@ class ThemeManager {
 
     saveToFile(filePath, mode, propertyManager) {
         if (!filePath?.trim()) return { ok: false, error: 'No file path given.' };
+        if (typeof utils.WriteTextFile !== 'function') {
+            return { ok: false, error: 'File writing is unavailable in this environment.' };
+        }
         const cleanPath = GdiUtils.resolveProfilePath(filePath);
 
         const currentSettings = propertyManager.getExportSettings();
@@ -759,14 +826,12 @@ class ThemeManager {
         }
 
         try {
-            if (typeof utils.WriteTextFile === 'function') {
-                const parent = GdiUtils.sanitizePath(cleanPath.replace(/[\\\/][^\\\/]*$/, ''));
-                if (parent && parent !== cleanPath) {
-                    try { utils.CreateFolder(parent); } catch {}
-                }
-                const ok = utils.WriteTextFile(cleanPath, JSON.stringify(payload, null, 2), false);
-                if (!ok) return { ok: false, error: `Write failed to:\n${cleanPath}` };
+            const parent = GdiUtils.sanitizePath(cleanPath.replace(/[\\\/][^\\\/]*$/, ''));
+            if (parent && parent !== cleanPath) {
+                try { utils.CreateFolder(parent); } catch {}
             }
+            const ok = utils.WriteTextFile(cleanPath, JSON.stringify(payload, null, 2), false);
+            if (!ok) return { ok: false, error: `Write failed to:\n${cleanPath}` };
             return { ok: true, count: themeCount, path: cleanPath };
         } catch (e) { 
             return { ok: false, error: String(e.message || e) }; 
@@ -962,9 +1027,6 @@ class DialPresets {
 // 6. PROPERTY MANAGER
 // ============================================================================================
 class PropertyManager {
-    #saveTimer = null;
-    #isBatching = false;
-    
     keys = SettingsSchema.keys();
     defaults = SettingsSchema.defaults();
 
@@ -1005,44 +1067,11 @@ class PropertyManager {
         return out;
     }
 
-    beginBatch() {
-        this.#isBatching = true;
-    }
-
-    endBatch() {
-        this.#isBatching = false;
-        this.persistSync();
-    }
-
-    set(name, value, callback = null) {
+    set(name, value) {
         this.values[name] = value;
         const propKey = this.keys[name];
         if (propKey) {
             window.SetProperty(propKey, value);
-        }
-        if (!this.#isBatching && typeof callback === 'function') {
-            this.#persistSoon(callback);
-        }
-    }
-
-    #persistSoon(callback) {
-        if (this.#saveTimer) window.ClearTimeout(this.#saveTimer);
-        this.#saveTimer = window.SetTimeout(() => { 
-            this.#saveTimer = null; 
-            if (callback) callback(); 
-        }, 250);
-    }
-
-    persistSync(themeManager = null) {
-        if (this.#saveTimer) { 
-            window.ClearTimeout(this.#saveTimer); 
-            this.#saveTimer = null; 
-        }
-        if (themeManager) {
-            try { 
-                const path = this.values.customThemeFile; 
-                if (path?.trim()) themeManager.saveToFile(path.trim(), null, this); 
-            } catch {}
         }
     }
 
@@ -1050,17 +1079,12 @@ class PropertyManager {
         if (!s || typeof s !== 'object') return;
         const has = (key) => Object.prototype.hasOwnProperty.call(s, key);
 
-        this.beginBatch();
-        try {
-            for (const f of SettingsSchema.FIELDS) {
-                if (f.group !== 'style' && f.group !== 'panel' && !f.exportable) continue;
-                if (f.type === 'image' ? typeof s[f.key] !== 'string' : !has(f.key)) continue;
-                const v = SettingsSchema.coerce(f, s[f.key]);
-                this.set(f.key, v);
-                if (f.onApply) f.onApply(v);
-            }
-        } finally {
-            this.endBatch();
+        for (const f of SettingsSchema.FIELDS) {
+            if (f.group !== 'style' && f.group !== 'panel' && !f.exportable) continue;
+            if (f.type === 'image' ? typeof s[f.key] !== 'string' : !has(f.key)) continue;
+            const v = SettingsSchema.coerce(f, s[f.key]);
+            this.set(f.key, v);
+            if (f.onApply) f.onApply(v);
         }
     }
 
@@ -1084,39 +1108,29 @@ class PropertyManager {
     }
 
     resetVisuals(themeManager, state = null) {
-        this.beginBatch();
-        try {
-            const preserved = {};
-            for (const f of SettingsSchema.FIELDS) {
-                if (f.noVisualReset) {
-                    preserved[f.key] = this.values[f.key];
-                } else if (f.group === 'style' || f.group === 'panel') {
-                    this.set(f.key, f.def);
-                    if (f.onApply) f.onApply(f.def);
-                }
+        const preserved = {};
+        for (const f of SettingsSchema.FIELDS) {
+            if (f.noVisualReset) {
+                preserved[f.key] = this.values[f.key];
+            } else if (f.group === 'style' || f.group === 'panel') {
+                this.set(f.key, f.def);
+                if (f.onApply) f.onApply(f.def);
             }
-            this.setTheme(this.defaults.theme, themeManager, true, state);
-            for (const key of Object.keys(preserved)) {
-                this.set(key, preserved[key]);
-            }
-        } finally {
-            this.endBatch();
+        }
+        this.setTheme(this.defaults.theme, themeManager, true, state);
+        for (const key of Object.keys(preserved)) {
+            this.set(key, preserved[key]);
         }
     }
 
     resetAll(themeManager, state = null) {
-        this.beginBatch();
-        try {
-            for (const f of SettingsSchema.FIELDS) {
-                if (f.group === 'style' || f.group === 'panel' || f.resetAll) {
-                    this.set(f.key, f.def);
-                    if (f.onApply) f.onApply(f.def);
-                }
+        for (const f of SettingsSchema.FIELDS) {
+            if (f.group === 'style' || f.group === 'panel' || f.resetAll) {
+                this.set(f.key, f.def);
+                if (f.onApply) f.onApply(f.def);
             }
-            this.setTheme(this.defaults.theme, themeManager, true, state);
-        } finally {
-            this.endBatch();
         }
+        this.setTheme(this.defaults.theme, themeManager, true, state);
     }
 }
 
@@ -1125,28 +1139,37 @@ class PropertyManager {
 // ============================================================================================
 class BackgroundRenderer {
     #bitmap = null;
+    #rawBitmap = null;
     #key = '';
+    #failedKey = '';
     #sandblastTile = null;
+    #sandblastFailed = false;
     #satinTile = null;
+    #satinFailed = false;
     #carbonTiles = new Map();
+    #carbonFailed = new Set();
 
     getCarbonTile(cell) {
         const c = Math.max(3, cell | 0);
         const hit = this.#carbonTiles.get(c);
         if (hit) return hit;
-        const n = c * 2;
+        if (this.#carbonFailed.has(c)) return null;
+        const unit = c * 2;
+        const n = Math.max(unit, Math.floor(64 / unit) * unit);
         let img = null, g = null, failed = false;
         try {
             img = gdi.CreateImage(n, n);
-            if (!img) throw new Error('Unable to create carbon tile');
+            if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create carbon tile');
             g = img.GetGraphics();
             if (!g) throw new Error('Unable to obtain carbon tile graphics');
 
             g.FillSolidRect(0, 0, n, n, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 0));
             for (let y = 0; y < n; y++) {
+                const cy = y % unit;
                 for (let x = 0; x < n; x++) {
-                    const warp = ((x < c) === (y < c));
-                    const u = warp ? (x % c) : (y % c);
+                    const cx = x % unit;
+                    const warp = ((cx < c) === (cy < c));
+                    const u = (warp ? cx : cy) % c;
                     const v = Math.sin(((u + 0.5) / c) * Math.PI);
                     const hi = Math.round(v * 46), lo = Math.round((1 - v) * 70);
                     if (lo > 0) g.FillSolidRect(x, y, 1, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), lo));
@@ -1167,16 +1190,18 @@ class BackgroundRenderer {
             return img;
         }
         if (img?.Dispose) { try { img.Dispose(); } catch {} }
+        this.#carbonFailed.add(c);
         return null;
     }
 
     getSandblastTile() {
         if (this.#sandblastTile) return this.#sandblastTile;
+        if (this.#sandblastFailed) return null;
         const size = 256;
         let img = null, g = null, failed = false;
         try {
             img = gdi.CreateImage(size, size);
-            if (!img) throw new Error('Unable to create sandblast tile');
+            if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create sandblast tile');
             g = img.GetGraphics();
             if (!g) throw new Error('Unable to obtain sandblast tile graphics');
 
@@ -1205,16 +1230,18 @@ class BackgroundRenderer {
             return this.#sandblastTile;
         }
         if (img?.Dispose) { try { img.Dispose(); } catch {} }
+        this.#sandblastFailed = true;
         return null;
     }
 
     getSatinTile() {
         if (this.#satinTile) return this.#satinTile;
+        if (this.#satinFailed) return null;
         const size = 128;
         let img = null, g = null, failed = false;
         try {
             img = gdi.CreateImage(size, size);
-            if (!img) throw new Error('Unable to create satin tile');
+            if (!img || img.Width <= 0 || img.Height <= 0) throw new Error('Unable to create satin tile');
             g = img.GetGraphics();
             if (!g) throw new Error('Unable to obtain satin tile graphics');
 
@@ -1246,7 +1273,18 @@ class BackgroundRenderer {
             return this.#satinTile;
         }
         if (img?.Dispose) { try { img.Dispose(); } catch {} }
+        this.#satinFailed = true;
         return null;
+    }
+
+    #blit(gr, w, h) {
+        if (this.#rawBitmap && typeof gr.GdiDrawBitmap === 'function') {
+            gr.GdiDrawBitmap(this.#rawBitmap, 0, 0, w, h, 0, 0, w, h);
+        } else if (this.#rawBitmap && typeof gr.GdiAlphaBlend === 'function') {
+            gr.GdiAlphaBlend(this.#rawBitmap, 0, 0, w, h, 0, 0, w, h, 255);
+        } else if (this.#bitmap) {
+            gr.DrawImage(this.#bitmap, 0, 0, w, h, 0, 0, w, h);
+        }
     }
 
     draw(gr, w, h, bgMode, customImgPath, theme, assetManager) {
@@ -1258,20 +1296,19 @@ class BackgroundRenderer {
         }
 
         const key = `${w}|${h}|${bgMode}|${theme.bg}|${customImgPath}`;
-        if (this.#bitmap && this.#key === key) { 
-            try {
-                gr.SetInterpolationMode(2);
-                gr.DrawImage(this.#bitmap, 0, 0, w, h, 0, 0, w, h); 
-            } finally {
-                try { gr.SetInterpolationMode(0); } catch {}
-            }
-            return; 
+        if (this.#bitmap && this.#key === key) {
+            this.#blit(gr, w, h);
+            return;
+        }
+        if (this.#failedKey === key) {
+            gr.FillSolidRect(0, 0, w, h, theme.bg);
+            return;
         }
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create background canvas');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create background canvas');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain background graphics');
@@ -1342,14 +1379,18 @@ class BackgroundRenderer {
 
             } else if (bgMode === VolumeConstants.BG_MODE.IMAGE) {
                 const loaded = assetManager.getImage(customImgPath);
-                if (loaded) {
+                if (loaded && loaded.Width > 0 && loaded.Height > 0) {
                     g.SetInterpolationMode(7);
-                    const scale = Math.max(w / loaded.Width, h / loaded.Height);
-                    const renderW = Math.round(loaded.Width * scale);
-                    const renderH = Math.round(loaded.Height * scale);
-                    const renderX = Math.round((w - renderW) / 2);
-                    const renderY = Math.round((h - renderH) / 2);
-                    g.DrawImage(loaded, renderX, renderY, renderW, renderH, 0, 0, loaded.Width, loaded.Height);
+                    try {
+                        const scale = Math.max(w / loaded.Width, h / loaded.Height);
+                        const renderW = Math.round(loaded.Width * scale);
+                        const renderH = Math.round(loaded.Height * scale);
+                        const renderX = Math.round((w - renderW) / 2);
+                        const renderY = Math.round((h - renderH) / 2);
+                        g.DrawImage(loaded, renderX, renderY, renderW, renderH, 0, 0, loaded.Width, loaded.Height);
+                    } finally {
+                        try { g.SetInterpolationMode(0); } catch {}
+                    }
                 } else { 
                     g.FillSolidRect(0, 0, w, h, theme.bg); 
                 }
@@ -1367,33 +1408,39 @@ class BackgroundRenderer {
             this.invalidate();
             this.#bitmap = bmp;
             this.#key = key;
-            try {
-                gr.SetInterpolationMode(2);
-                gr.DrawImage(this.#bitmap, 0, 0, w, h, 0, 0, w, h);
-            } finally {
-                try { gr.SetInterpolationMode(0); } catch {}
+            this.#failedKey = '';
+            if (typeof this.#bitmap.CreateRawBitmap === 'function') {
+                try { this.#rawBitmap = this.#bitmap.CreateRawBitmap(); } catch { this.#rawBitmap = null; }
             }
+            this.#blit(gr, w, h);
             return;
         }
 
         if (bmp?.Dispose) { try { bmp.Dispose(); } catch {} }
+        this.#failedKey = key;
         gr.FillSolidRect(0, 0, w, h, theme.bg); 
     }
 
     invalidate() {
-        if (this.#bitmap?.Dispose) { try { this.#bitmap.Dispose(); } catch {} }
+        if (this.#rawBitmap?.Dispose) { try { this.#rawBitmap.Dispose(); } catch {} }
+        if (this.#bitmap?.Dispose)    { try { this.#bitmap.Dispose(); }    catch {} }
+        this.#rawBitmap = null;
         this.#bitmap = null;
         this.#key = '';
+        this.#failedKey = '';
     }
     
     cleanup() {
         this.invalidate();
         if (this.#sandblastTile?.Dispose) { try { this.#sandblastTile.Dispose(); } catch {} }
-        if (this.#satinTile?.Dispose) { try { this.#satinTile.Dispose(); } catch {} }
+        if (this.#satinTile?.Dispose)     { try { this.#satinTile.Dispose(); }     catch {} }
         this.#sandblastTile = null;
         this.#satinTile = null;
+        this.#sandblastFailed = false;
+        this.#satinFailed = false;
         for (const t of this.#carbonTiles.values()) { try { t.Dispose(); } catch {} }
         this.#carbonTiles.clear();
+        this.#carbonFailed.clear();
     }
 }
 
@@ -1406,13 +1453,21 @@ class DialRenderer {
     #bmpLight = null;
     #bmpLightRaw = null;
     #key = '';
+    #failedKey = '';
+    #outerRingMask = null;
+    #outerRingMaskFailed = false;
 
-    static #createOuterRingMask(res) {
+    #getOuterRingMask(res = 128) {
+        if (this.#outerRingMask && this.#outerRingMask.Width === res && this.#outerRingMask.Height === res) {
+            return this.#outerRingMask;
+        }
+        if (this.#outerRingMaskFailed) return null;
+
         let ringBmp = null, ringMask = null;
         let rg = null, rmg = null, failed = false;
         try {
             ringBmp = gdi.CreateImage(res, res);
-            if (!ringBmp) throw new Error('Unable to create ring bitmap');
+            if (!ringBmp || ringBmp.Width <= 0 || ringBmp.Height <= 0) throw new Error('Unable to create ring bitmap');
             rg = ringBmp.GetGraphics();
             if (!rg) throw new Error('Unable to obtain ring graphics');
             rg.FillSolidRect(0, 0, res, res, GdiUtils.RGB(255, 255, 255));
@@ -1420,7 +1475,7 @@ class DialRenderer {
             rg = null;
 
             ringMask = gdi.CreateImage(res, res);
-            if (!ringMask) throw new Error('Unable to create ring mask');
+            if (!ringMask || ringMask.Width <= 0 || ringMask.Height <= 0) throw new Error('Unable to create ring mask');
             rmg = ringMask.GetGraphics();
             if (!rmg) throw new Error('Unable to obtain ring mask graphics');
             rmg.SetSmoothingMode(2);
@@ -1438,8 +1493,13 @@ class DialRenderer {
             if (ringMask?.Dispose) { try { ringMask.Dispose(); } catch {} }
         }
 
-        if (!failed && ringBmp) return ringBmp;
+        if (!failed && ringBmp) {
+            if (this.#outerRingMask?.Dispose) { try { this.#outerRingMask.Dispose(); } catch {} }
+            this.#outerRingMask = ringBmp;
+            return this.#outerRingMask;
+        }
         if (ringBmp?.Dispose) { try { ringBmp.Dispose(); } catch {} }
+        this.#outerRingMaskFailed = true;
         return null;
     }
 
@@ -1462,6 +1522,10 @@ class DialRenderer {
             this.#blitDial(gr, x, y, size, drawAngle, needLight);
             return;
         }
+        if (this.#failedKey === key) {
+            gr.FillEllipse(x, y, size, size, theme.inner);
+            return;
+        }
 
         let bmpBase = null, gBase = null;
         let bmpLight = null, gLight = null;
@@ -1469,14 +1533,14 @@ class DialRenderer {
 
         try {
             bmpBase = gdi.CreateImage(size, size);
-            if (!bmpBase) throw new Error('Unable to create dial base bitmap');
+            if (!bmpBase || bmpBase.Width <= 0 || bmpBase.Height <= 0) throw new Error('Unable to create dial base bitmap');
             gBase = bmpBase.GetGraphics();
             if (!gBase) throw new Error('Unable to obtain dial base graphics');
             gBase.SetSmoothingMode(2);
 
             if (needLight) {
                 bmpLight = gdi.CreateImage(size, size);
-                if (!bmpLight) throw new Error('Unable to create dial light bitmap');
+                if (!bmpLight || bmpLight.Width <= 0 || bmpLight.Height <= 0) throw new Error('Unable to create dial light bitmap');
                 gLight = bmpLight.GetGraphics();
                 if (!gLight) throw new Error('Unable to obtain dial light graphics');
                 gLight.SetSmoothingMode(2);
@@ -1568,11 +1632,11 @@ class DialRenderer {
             } else if (dialMode === VolumeConstants.DIAL_MODE.SANDBLAST) {
                 gBase.FillSolidRect(0, 0, size, size, theme.inner);
                 for (let i = 50; i > 0; i--) {
-                    let r = (i / 50) * (size * 0.7);
+                    const r = (i / 50) * (size * 0.7);
                     gBase.FillEllipse(cx - r - size * 0.15, cy - r - size * 0.15, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 1));
                 }
                 for (let i = 50; i > 0; i--) {
-                    let r = (i / 50) * (size * 0.8);
+                    const r = (i / 50) * (size * 0.8);
                     gBase.FillEllipse(cx - r + size * 0.15, cy - r + size * 0.15, r * 2, r * 2, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 1));
                 }
                 const tile = bgRenderer.getSandblastTile();
@@ -1588,7 +1652,7 @@ class DialRenderer {
                 const rBorderInner = R * 0.792;
 
                 const stepGlow = Math.max(0.8, R / 160);
-                for (let r = 0; r <= R; r += stepGlow) {
+                for (let r = stepGlow; r <= R; r += stepGlow) {
                     const t = 1 - (r / R);
                     const alpha = GdiUtils.clamp(Math.round((t ** 1.6) * 165), 0, 255);
                     if (alpha > 0) {
@@ -1620,7 +1684,7 @@ class DialRenderer {
                     const res = Math.round(rBorderInner * 2);
                     if (res > 4) {
                         coreBmp = gdi.CreateImage(res, res);
-                        if (coreBmp) {
+                        if (coreBmp && coreBmp.Width > 0 && coreBmp.Height > 0) {
                             const cg = coreBmp.GetGraphics();
                             if (cg) {
                                 try {
@@ -1631,7 +1695,7 @@ class DialRenderer {
                                     cg.FillSolidRect(0, 0, res, res, theme.inner);
 
                                     const stepCore = Math.max(0.6, cR / 160);
-                                    for (let r = 0; r <= cR; r += stepCore) {
+                                    for (let r = stepCore; r <= cR; r += stepCore) {
                                         const t = r / cR;
                                         const z = Math.sqrt(Math.max(0, 1 - t * t));
 
@@ -1660,7 +1724,7 @@ class DialRenderer {
                                 }
 
                                 coreMask = gdi.CreateImage(res, res);
-                                if (coreMask) {
+                                if (coreMask && coreMask.Width > 0 && coreMask.Height > 0) {
                                     const cmg = coreMask.GetGraphics();
                                     if (cmg) {
                                         try {
@@ -1697,11 +1761,15 @@ class DialRenderer {
 
             } else if (dialMode === VolumeConstants.DIAL_MODE.IMAGE) {
                 const loaded = assetManager.getImage(customImgPath);
-                if (loaded) {
+                if (loaded && loaded.Width > 0 && loaded.Height > 0) {
                     gBase.SetInterpolationMode(7);
-                    const scale = Math.max(size / loaded.Width, size / loaded.Height);
-                    const renderW = Math.round(loaded.Width * scale), renderH = Math.round(loaded.Height * scale);
-                    gBase.DrawImage(loaded, Math.round((size - renderW) / 2), Math.round((size - renderH) / 2), renderW, renderH, 0, 0, loaded.Width, loaded.Height);
+                    try {
+                        const scale = Math.max(size / loaded.Width, size / loaded.Height);
+                        const renderW = Math.round(loaded.Width * scale), renderH = Math.round(loaded.Height * scale);
+                        gBase.DrawImage(loaded, Math.round((size - renderW) / 2), Math.round((size - renderH) / 2), renderW, renderH, 0, 0, loaded.Width, loaded.Height);
+                    } finally {
+                        try { gBase.SetInterpolationMode(0); } catch {}
+                    }
                 } else {
                     gBase.FillSolidRect(0, 0, size, size, theme.inner);
                 }
@@ -1718,11 +1786,11 @@ class DialRenderer {
                     const dia = Math.round(maxRadius * 2);
                     if (dia <= 4) return;
 
-                    let gradBmp = null, maskBmp = null, ringBmp = null;
+                    let gradBmp = null, maskBmp = null;
                     try {
                         const res = 128;
                         gradBmp = gdi.CreateImage(res, res);
-                        if (!gradBmp) return;
+                        if (!gradBmp || gradBmp.Width <= 0 || gradBmp.Height <= 0) return;
                         const gi = gradBmp.GetGraphics();
                         if (!gi) return;
                         try {
@@ -1731,9 +1799,9 @@ class DialRenderer {
                             gradBmp.ReleaseGraphics(gi);
                         }
 
-                        ringBmp = DialRenderer.#createOuterRingMask(res);
+                        const ringBmp = this.#getOuterRingMask(res);
                         maskBmp = gdi.CreateImage(res, res);
-                        if (!maskBmp) return;
+                        if (!maskBmp || maskBmp.Width <= 0 || maskBmp.Height <= 0) return;
                         const gm = maskBmp.GetGraphics();
                         if (!gm) return;
                         try {
@@ -1745,14 +1813,17 @@ class DialRenderer {
 
                         gradBmp.ApplyMask(maskBmp);
                         gLight.SetInterpolationMode(2);
-                        gLight.DrawImage(
-                            gradBmp,
-                            Math.round(cx - maxRadius), Math.round(cy - maxRadius), dia, dia,
-                            0, 0, res, res,
-                            0, targetAlpha
-                        );
+                        try {
+                            gLight.DrawImage(
+                                gradBmp,
+                                Math.round(cx - maxRadius), Math.round(cy - maxRadius), dia, dia,
+                                0, 0, res, res,
+                                0, targetAlpha
+                            );
+                        } finally {
+                            try { gLight.SetInterpolationMode(0); } catch {}
+                        }
                     } finally {
-                        if (ringBmp?.Dispose) { try { ringBmp.Dispose(); } catch {} }
                         if (maskBmp?.Dispose) { try { maskBmp.Dispose(); } catch {} }
                         if (gradBmp?.Dispose) { try { gradBmp.Dispose(); } catch {} }
                     }
@@ -1828,7 +1899,7 @@ class DialRenderer {
 
                 const renderContourDome = () => {
                     const stepGlow = Math.max(0.6, R / 160);
-                    for (let r = 0; r <= R; r += stepGlow) {
+                    for (let r = stepGlow; r <= R; r += stepGlow) {
                         const t = 1 - (r / R);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.6) * 175 * strMul), 0, 255);
                         if (alpha > 0) {
@@ -1851,7 +1922,7 @@ class DialRenderer {
                 const renderConcaveBowl = () => {
                     const rShadowEnd = R * 0.82;
                     const stepShadow = Math.max(0.6, rShadowEnd / 140);
-                    for (let r = 0; r <= rShadowEnd; r += stepShadow) {
+                    for (let r = stepShadow; r <= rShadowEnd; r += stepShadow) {
                         const t = 1 - (r / rShadowEnd);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.5) * 150 * strMul), 0, 255);
                         if (alpha > 0) {
@@ -1942,11 +2013,11 @@ class DialRenderer {
 
                 } else if (lightStyle === VolumeConstants.LIGHT_STYLE.HAIRLINE) {
                     const dia = Math.round(R * 2);
-                    let barBmp = null, maskBmp = null, ringBmp = null;
+                    let barBmp = null, maskBmp = null;
                     try {
                         const res = 128;
                         barBmp = gdi.CreateImage(res, res);
-                        if (barBmp) {
+                        if (barBmp && barBmp.Width > 0 && barBmp.Height > 0) {
                             const bg = barBmp.GetGraphics();
                             if (bg) {
                                 try {
@@ -1955,9 +2026,9 @@ class DialRenderer {
                                     barBmp.ReleaseGraphics(bg);
                                 }
 
-                                ringBmp = DialRenderer.#createOuterRingMask(res);
+                                const ringBmp = this.#getOuterRingMask(res);
                                 maskBmp = gdi.CreateImage(res, res);
-                                if (maskBmp) {
+                                if (maskBmp && maskBmp.Width > 0 && maskBmp.Height > 0) {
                                     const mg = maskBmp.GetGraphics();
                                     if (mg) {
                                         try {
@@ -1971,13 +2042,16 @@ class DialRenderer {
 
                                         barBmp.ApplyMask(maskBmp);
                                         gLight.SetInterpolationMode(2);
-                                        gLight.DrawImage(barBmp, cx - R, cy - R, dia, dia, 0, 0, res, res, lightAngleDeg, 255);
+                                        try {
+                                            gLight.DrawImage(barBmp, cx - R, cy - R, dia, dia, 0, 0, res, res, lightAngleDeg, 255);
+                                        } finally {
+                                            try { gLight.SetInterpolationMode(0); } catch {}
+                                        }
                                     }
                                 }
                             }
                         }
                     } finally {
-                        if (ringBmp?.Dispose) { try { ringBmp.Dispose(); } catch {} }
                         if (maskBmp?.Dispose) { try { maskBmp.Dispose(); } catch {} }
                         if (barBmp?.Dispose)  { try { barBmp.Dispose(); }  catch {} }
                     }
@@ -2051,19 +2125,17 @@ class DialRenderer {
             let mask = null;
             try {
                 mask = gdi.CreateImage(size, size);
-                if (mask) {
-                    const mg = mask.GetGraphics();
-                    if (mg) {
-                        try {
-                            mg.SetSmoothingMode(2);
-                            mg.FillSolidRect(0, 0, size, size, GdiUtils.RGB(255, 255, 255));
-                            mg.FillEllipse(0, 0, size, size, GdiUtils.RGB(0, 0, 0));
-                        } finally {
-                            mask.ReleaseGraphics(mg);
-                        }
-                        bmpBase.ApplyMask(mask);
-                    }
+                if (!mask || mask.Width <= 0 || mask.Height <= 0) throw new Error('Unable to create dial mask');
+                const mg = mask.GetGraphics();
+                if (!mg) throw new Error('Unable to obtain dial mask graphics');
+                try {
+                    mg.SetSmoothingMode(2);
+                    mg.FillSolidRect(0, 0, size, size, GdiUtils.RGB(255, 255, 255));
+                    mg.FillEllipse(0, 0, size, size, GdiUtils.RGB(0, 0, 0));
+                } finally {
+                    mask.ReleaseGraphics(mg);
                 }
+                bmpBase.ApplyMask(mask);
             } catch {
                 failed = true;
             } finally {
@@ -2077,6 +2149,8 @@ class DialRenderer {
             bmpBase = null;
             this.#bmpLight = bmpLight;
             bmpLight = null;
+            this.#key = key;
+            this.#failedKey = '';
 
             if (typeof this.#bmpBase.CreateRawBitmap === 'function') {
                 try { this.#bmpBaseRaw = this.#bmpBase.CreateRawBitmap(); } catch { this.#bmpBaseRaw = null; }
@@ -2089,6 +2163,7 @@ class DialRenderer {
         } else {
             if (bmpBase?.Dispose)  { try { bmpBase.Dispose(); }  catch {} }
             if (bmpLight?.Dispose) { try { bmpLight.Dispose(); } catch {} }
+            this.#failedKey = key;
             gr.FillEllipse(x, y, size, size, theme.inner);
         }
     }
@@ -2129,9 +2204,15 @@ class DialRenderer {
         this.#bmpLightRaw = null;
         this.#bmpLight = null;
         this.#key = '';
+        this.#failedKey = '';
     }
 
-    cleanup() { this.invalidate(); }
+    cleanup() {
+        this.invalidate();
+        if (this.#outerRingMask?.Dispose) { try { this.#outerRingMask.Dispose(); } catch {} }
+        this.#outerRingMask = null;
+        this.#outerRingMaskFailed = false;
+    }
 }
 
 // ============================================================================================
@@ -2142,13 +2223,14 @@ class HudManager {
     static #fonts = new Map();
     static #timeoutTimer = null;
 
-    static getFont(sizePt = 11, bold = false) {
-        const s = GdiUtils.scale(sizePt);
-        const key = `${s}|${bold ? 1 : 0}`;
+    static getFont(sizePt = 11, bold = false, family = 'Segoe UI') {
+        const s = Math.max(4, GdiUtils.scale(sizePt));
+        const name = (typeof family === 'string' && family.trim()) ? family.trim() : 'Segoe UI';
+        const key = `${name}|${s}|${bold ? 1 : 0}`;
         if (this.#fonts.has(key)) return this.#fonts.get(key);
         let font = null;
         try {
-            font = gdi.Font('Segoe UI', s, bold ? 1 : 0);
+            font = gdi.Font(name, s, bold ? 1 : 0);
             if (font) this.#fonts.set(key, font);
         } catch {
             font = null;
@@ -2156,7 +2238,9 @@ class HudManager {
         return font;
     }
 
-    static adjustSlider(propertyManager, dialRenderer, sceneCache, state, target, delta) {
+    static adjustSlider(controller, target, delta) {
+        const { properties: propertyManager, dialRenderer, sceneCache, state } = controller;
+        let dialDirty = false;
         if (target === 'TickMargin') {
             const cur = propertyManager.values.tickMargin;
             propertyManager.set('tickMargin', GdiUtils.clamp(cur + delta, 0, 30));
@@ -2167,25 +2251,27 @@ class HudManager {
             const cur = propertyManager.values.dialLightStrength;
             propertyManager.set('dialLightStrength', GdiUtils.clamp(cur + delta * 5, 0, 200));
             if (!propertyManager.values.showHighlight) propertyManager.set('showHighlight', true);
-            dialRenderer.invalidate();
+            dialDirty = true;
         } else if (target === 'LightAngle') {
             let cur = propertyManager.values.dialLightAngle;
             cur = (cur + delta * 5) % 360;
             if (cur < 0) cur += 360;
             propertyManager.set('dialLightAngle', cur);
             if (!propertyManager.values.showHighlight) propertyManager.set('showHighlight', true);
-            dialRenderer.invalidate();
+            dialDirty = true;
         }
 
         state.invalidateGeometry();
-        sceneCache.invalidate(null, dialRenderer);
-        state.requestRepaint();
+        sceneCache.invalidate(null, dialDirty ? dialRenderer : null);
+        state.requestFullRepaint();
 
         if (this.#timeoutTimer) window.ClearTimeout(this.#timeoutTimer);
         this.#timeoutTimer = window.SetTimeout(() => {
-            this.activeSlider = null;
             this.#timeoutTimer = null;
-            if (window.IsVisible) window.Repaint();
+            this.activeSlider = null;
+            if (!controller.isShutdown() && window.IsVisible && window.Width > 0 && window.Height > 0) {
+                window.Repaint();
+            }
         }, 3000);
     }
 
@@ -2213,6 +2299,7 @@ class SceneCache {
     #bitmap = null;
     #rawBitmap = null;
     #key = '';
+    #failedKey = '';
 
     invalidate(bgRenderer, dialRenderer) {
         if (this.#rawBitmap?.Dispose) {
@@ -2224,6 +2311,7 @@ class SceneCache {
         this.#rawBitmap = null;
         this.#bitmap = null;
         this.#key = '';
+        this.#failedKey = '';
         if (bgRenderer) bgRenderer.invalidate();
         if (dialRenderer) dialRenderer.invalidate();
     }
@@ -2441,11 +2529,13 @@ class SceneCache {
                         const txMax = (cx + Math.sin(aMax) * textDist) + xOffset;
                         const tyMax = cy - Math.cos(aMax) * textDist;
 
-                        const szMin = g.MeasureString("MIN", tinyFont, 0, 0, 500, 200);
-                        const szMax = g.MeasureString("MAX", tinyFont, 0, 0, 500, 200);
-                        g.DrawString("MIN", tinyFont, theme.tick, txMin - szMin.Width / 2, tyMin - szMin.Height / 2, szMin.Width + 4, szMin.Height + 2);
-                        g.DrawString("MAX", tinyFont, theme.tick, txMax - szMax.Width / 2, tyMax - szMax.Height / 2, szMax.Width + 4, szMax.Height + 2);
+                        const minW = GdiUtils.measureTextWidth(g, 'MIN', tinyFont, fontSize * 2);
+                        const maxW = GdiUtils.measureTextWidth(g, 'MAX', tinyFont, fontSize * 2);
+                        const textH = tinyFont.Height || Math.ceil(fontSize * 1.4);
+                        g.DrawString('MIN', tinyFont, theme.tick, txMin - minW / 2, tyMin - textH / 2, minW + 4, textH + 2);
+                        g.DrawString('MAX', tinyFont, theme.tick, txMax - maxW / 2, tyMax - textH / 2, maxW + 4, textH + 2);
                     } finally {
+                        try { g.SetTextRenderingHint(0); } catch {}
                         try { tinyFont.Dispose(); } catch {}
                     }
                 }
@@ -2490,6 +2580,8 @@ class SceneCache {
             } finally {
                 try { gr.SetInterpolationMode(0); } catch {}
             }
+        } else {
+            gr.FillSolidRect(0, 0, w, h, theme.bg);
         }
     }
 
@@ -2514,11 +2606,12 @@ class SceneCache {
         ].join('|');
 
         if (this.#bitmap && this.#key === key) return this.#bitmap;
+        if (this.#failedKey === key) return null;
 
         let bmp = null, g = null, failed = false;
         try {
             bmp = gdi.CreateImage(w, h);
-            if (!bmp) throw new Error('Unable to create scene cache bitmap');
+            if (!bmp || bmp.Width <= 0 || bmp.Height <= 0) throw new Error('Unable to create scene cache bitmap');
 
             g = bmp.GetGraphics();
             if (!g) throw new Error('Unable to obtain scene cache graphics');
@@ -2592,6 +2685,7 @@ class SceneCache {
             this.invalidate(null, null);
             this.#bitmap = bmp;
             this.#key = key;
+            this.#failedKey = '';
             bmp = null;
             if (typeof this.#bitmap.CreateRawBitmap === 'function') {
                 try { this.#rawBitmap = this.#bitmap.CreateRawBitmap(); } catch { this.#rawBitmap = null; }
@@ -2600,6 +2694,7 @@ class SceneCache {
         }
 
         if (bmp?.Dispose) { try { bmp.Dispose(); } catch {} }
+        this.#failedKey = key;
         return null;
     }
 }
@@ -2726,9 +2821,16 @@ class VolumeState {
 
     invalidateGeometry() { this.geometryCache.valid = false; }
 
+    clearDeferRepaint() {
+        if (this.#deferRepaintTimer) {
+            window.ClearTimeout(this.#deferRepaintTimer);
+            this.#deferRepaintTimer = null;
+        }
+    }
+
     cleanup() {
         this.stopAnimation();
-        if (this.#deferRepaintTimer) { window.ClearTimeout(this.#deferRepaintTimer); this.#deferRepaintTimer = null; }
+        this.clearDeferRepaint();
         if (this.muteResyncTimer) { window.ClearTimeout(this.muteResyncTimer); this.muteResyncTimer = null; }
         this.geometryCache.tickAngles = null;
     }
@@ -2759,6 +2861,7 @@ class VolumeState {
             if (this.needsRepaint || Math.abs(this.currentAngle - prev) > 0.001) {
                 this.requestSubRectRepaint();
                 this.needsRepaint = false;
+                if (settled) this.stopAnimation();
             } else if (settled) {
                 this.stopAnimation();
             }
@@ -2766,7 +2869,7 @@ class VolumeState {
     }
 
     requestSubRectRepaint() {
-        if (!window.IsVisible) return;
+        if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
 
         if (!this.geometryCache.valid || HudManager.activeSlider) {
             window.Repaint();
@@ -2787,15 +2890,32 @@ class VolumeState {
         }
     }
 
+    requestFullRepaint(defer = false) {
+        if (defer) {
+            if (this.#deferRepaintTimer) return;
+            this.#deferRepaintTimer = window.SetTimeout(() => {
+                this.#deferRepaintTimer = null;
+                if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
+                window.Repaint();
+            }, 0);
+            return;
+        }
+        if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
+        this.needsRepaint = true;
+        window.Repaint();
+    }
+
     requestRepaint(defer = false) {
         if (defer) {
             if (this.#deferRepaintTimer) return;
             this.#deferRepaintTimer = window.SetTimeout(() => {
                 this.#deferRepaintTimer = null;
+                if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
                 this.requestRepaint(false);
             }, 0);
             return;
         }
+        if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
         this.needsRepaint = true;
         const activeTarget = this.dragging ? this.dragTargetAngle : this.targetAngle;
         if (Math.abs(this.currentAngle - activeTarget) >= VolumeConfig.ANGLE_EPSILON) {
@@ -3118,13 +3238,14 @@ class MainRenderer {
 
             // 5. Interactive On-Screen Slider HUD
             if (HudManager.activeSlider) {
-                const barW = Math.min(GdiUtils.scale(240), Math.max(GdiUtils.scale(40), Math.round(w * 0.70)));
-                const barH = Math.max(4, GdiUtils.scale(6));
                 const pad  = GdiUtils.scale(12);
+                const maxBarW = Math.max(10, w - pad * 2);
+                const barW = Math.min(maxBarW, Math.min(GdiUtils.scale(240), Math.max(GdiUtils.scale(40), Math.round(w * 0.70))));
+                const barH = Math.max(4, GdiUtils.scale(6));
                 const font = HudManager.getFont(10, true);
                 const textH = font ? font.Height : GdiUtils.scale(16);
                 const boxW = Math.min(w, barW + pad * 2);
-                const boxH = textH + barH + GdiUtils.scale(18);
+                const boxH = Math.min(h, textH + barH + GdiUtils.scale(18));
                 const bx = Math.max(0, Math.floor((w - boxW) / 2));
                 const by = Math.max(0, h - boxH - GdiUtils.scale(12));
                 let valStr = '', ratio = 0;
@@ -3143,26 +3264,35 @@ class MainRenderer {
                     ratio = val / 200;
                 } else if (HudManager.activeSlider === 'LightAngle') {
                     const val = props.dialLightAngle;
-                    valStr = `Highlight Position: ${val}°`;
+                    valStr = `Highlight Position: ${val}\u00B0`;
                     ratio = val / 359;
                 }
+
+                ratio = GdiUtils.clamp(ratio, 0, 1);
 
                 gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.RGB(14, 15, 18), 225));
                 gr.DrawRect(bx, by, boxW, boxH, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 55));
 
                 if (font) {
-                    const lSize = gr.MeasureString(valStr, font, 0, 0, 9999, 9999);
+                    const lW = Math.min(w, GdiUtils.measureTextWidth(gr, valStr, font, barW) + 4);
                     gr.SetTextRenderingHint(4);
-                    gr.DrawString(valStr, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 235), (w - lSize.Width) / 2, by + GdiUtils.scale(5), lSize.Width + 4, lSize.Height + 2);
+                    try {
+                        gr.DrawString(valStr, font, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 235), Math.max(0, Math.floor((w - lW) / 2)), by + GdiUtils.scale(5), lW, textH + 2);
+                    } finally {
+                        try { gr.SetTextRenderingHint(0); } catch {}
+                    }
                 }
 
-                const trackX = bx + pad, trackY = by + textH + GdiUtils.scale(10);
+                const trackX = Math.max(0, bx + Math.floor((boxW - barW) / 2));
+                const trackY = by + textH + GdiUtils.scale(10);
                 gr.FillSolidRect(trackX, trackY, barW, barH, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 45));
                 gr.FillSolidRect(trackX, trackY, Math.round(barW * ratio), barH, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 210));
             }
 
         } catch (e) {
             console.log('Volume Knob Render Error: ' + e);
+        } finally {
+            try { gr.SetSmoothingMode(0); } catch {}
         }
     }
 }
@@ -3181,7 +3311,7 @@ class InputManager {
         if (HudManager.activeSlider) {
             HudManager.activeSlider = null;
             HudManager.clearTimer();
-            window.Repaint();
+            state.requestFullRepaint();
             return true;
         }
         if (!this.hitTest(x, y, state, w, h, props)) return false;
@@ -3256,7 +3386,7 @@ class InputManager {
         return true;
     }
 
-    static handleDoubleClick(x, y, state, w, h, props, mask = 0) {
+    static handleDoubleClick(x, y, state, w, h, props, mask = 0, isLiveFn = null) {
         if (utils.IsKeyPressed(0x11) || (mask & 8)) return false;
 
         if (!this.hitTest(x, y, state, w, h, props)) return false;
@@ -3268,8 +3398,8 @@ class InputManager {
             if (state.muteResyncTimer) { window.ClearTimeout(state.muteResyncTimer); state.muteResyncTimer = null; }
             state.muteResyncTimer = window.SetTimeout(() => {
                 state.muteResyncTimer = null;
+                if (typeof isLiveFn === 'function' && !isLiveFn()) return;
                 VolumeEngine.syncFromFoobar(state, props);
-                state.requestRepaint();
             }, 50);
         } catch {}
         state.requestRepaint();
@@ -3286,6 +3416,7 @@ class ContextMenuManager {
     }
 
     #doColorPicker(label, key) {
+        if (!this.controller.isLive()) return;
         const applied = this.controller.properties.values.theme;
 
         if (applied !== 'Custom' && applied !== '~Preview') {
@@ -3296,6 +3427,7 @@ class ContextMenuManager {
         const startArgb = d[key] >>> 0;
         let picked;
         try { picked = utils.ColourPicker(window.ID, startArgb); } catch { return; }
+        if (!this.controller.isLive()) return;
         if (picked === null || picked === undefined || picked === -1) return;
 
         const newArgb = (0xFF000000 | picked) >>> 0;
@@ -3315,15 +3447,14 @@ class ContextMenuManager {
         this.controller.themes.addOrUpdate(t, true, this.controller.properties);
 
         this.controller.properties.setTheme('Custom', this.controller.themes, false);
-        this.controller.state.invalidateGeometry();
-        this.controller.sceneCache.invalidate(this.controller.bgRenderer, this.controller.dialRenderer);
-        this.controller.state.requestRepaint();
+        this.#invalidateScene();
     }
 
     #doFinalizeTheme() {
+        if (!this.controller.isLive()) return;
         const draft = this.controller.themes.draftTheme;
         let name = GdiUtils.prompt('Enter a name for your custom theme:', 'Save Theme', draft.name !== 'Custom' ? draft.name : 'My Custom Theme');
-        if (!name?.trim()) return;
+        if (!this.controller.isLive() || !name?.trim()) return;
         name = name.trim();
 
         if (name === '~Preview' || this.controller.themes.isBuiltin(name)) {
@@ -3338,9 +3469,7 @@ class ContextMenuManager {
 
         this.controller.themes.addOrUpdate(t, true, this.controller.properties);
         this.controller.properties.setTheme(name, this.controller.themes, true, this.controller.state);
-        this.controller.state.invalidateGeometry();
-        this.controller.sceneCache.invalidate(this.controller.bgRenderer, this.controller.dialRenderer);
-        this.controller.state.requestRepaint();
+        this.#invalidateScene();
 
         const savePath = this.controller.properties.values.customThemeFile;
         if (savePath?.trim()) {
@@ -3350,6 +3479,7 @@ class ContextMenuManager {
     }
 
     doRandom() {
+        if (!this.controller.isLive()) return;
         const rand = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
         const coin = () => Math.random() < 0.5;
 
@@ -3440,13 +3570,11 @@ class ContextMenuManager {
             this.controller.properties.setTheme(chosen, this.controller.themes, false);
         }
 
-        this.controller.dialRenderer.invalidate();
-        this.controller.state.invalidateGeometry();
-        this.controller.sceneCache.invalidate(this.controller.bgRenderer, this.controller.dialRenderer);
-        this.controller.state.requestRepaint();
+        this.#invalidateScene();
     }
 
     #doRemoveCustomTheme(name) {
+        if (!this.controller.isLive()) return;
         const result = this.controller.themes.removeCustom(name, this.controller.properties);
         if (!result.ok) {
             fb.ShowPopupMessage(result.error || 'Could not remove theme.', VolumeConstants.SCRIPT_NAME);
@@ -3467,24 +3595,23 @@ class ContextMenuManager {
             this.controller.themes.saveToFile(this.controller.properties.values.customThemeFile, null, this.controller.properties);
         }
 
-        this.controller.dialRenderer.invalidate();
-        this.controller.state.invalidateGeometry();
-        this.controller.sceneCache.invalidate(this.controller.bgRenderer, this.controller.dialRenderer);
-        this.controller.state.requestRepaint();
+        this.#invalidateScene();
         fb.ShowPopupMessage(`Custom theme "${name}" removed.`, VolumeConstants.SCRIPT_NAME);
     }
 
     #shortPath(p) {
         if (!p) return '';
         const parts = p.replace(/\\/g, '/').split('/');
-        return parts.length > 2 ? `…/${parts[parts.length - 1]}` : p;
+        return parts.length > 2 ? `\u2026/${parts[parts.length - 1]}` : p;
     }
 
-    #invalidateScene() {
-        this.controller.dialRenderer.invalidate();
-        this.controller.state.invalidateGeometry();
-        this.controller.sceneCache.invalidate(this.controller.bgRenderer, this.controller.dialRenderer);
-        this.controller.state.requestRepaint();
+    #invalidateScene(bg = true, dial = true, geom = true) {
+        if (geom) this.controller.state.invalidateGeometry();
+        this.controller.sceneCache.invalidate(
+            bg ? this.controller.bgRenderer : null,
+            dial ? this.controller.dialRenderer : null
+        );
+        this.controller.state.requestFullRepaint();
     }
 
     #loadConfigFile(path, isReload) {
@@ -3492,8 +3619,7 @@ class ContextMenuManager {
         if (result.ok) {
             if (!isReload) this.controller.properties.set('customThemeFile', GdiUtils.sanitizePath(path));
             this.#invalidateScene();
-            VolumeEngine.syncFromFoobar(this.controller.state, this.controller.properties.values);
-            this.controller.state.requestRepaint();
+            VolumeEngine.syncFromFoobar(this.controller.state, this.controller.properties.values, true, false);
             fb.ShowPopupMessage(
                 result.summary || (isReload ? 'Configuration reloaded successfully.' : `Configuration successfully loaded from:\n${path}`),
                 VolumeConstants.SCRIPT_NAME
@@ -3505,12 +3631,13 @@ class ContextMenuManager {
 
     show(x, y) {
         const c = this.controller;
+        if (!c.isLive()) return false;
         const props = c.properties.values;
 
         if (HudManager.activeSlider) {
             HudManager.activeSlider = null;
             HudManager.clearTimer();
-            window.Repaint();
+            c.state.requestFullRepaint();
         }
 
         if (props.theme !== '~Preview' && props.theme !== 'Custom') {
@@ -3539,18 +3666,18 @@ class ContextMenuManager {
             }
             themeMenu.addSeparator();
 
-            themeMenu.addSubMenu('Settings && Themes (JSON)', (jsonMenu) => {
+            themeMenu.addSubMenu('Settings & Themes (JSON)', (jsonMenu) => {
                 const shortPath = this.#shortPath(props.customThemeFile);
-                jsonMenu.addItem('Load Settings && Themes from JSON…', () => {
+                jsonMenu.addItem('Load Settings & Themes from JSON\u2026', () => {
                     const path = GdiUtils.prompt('Enter the full path to your JSON configuration file:', 'Load Settings & Themes JSON', props.customThemeFile || '');
-                    if (path?.trim()) this.#loadConfigFile(path, false);
+                    if (c.isLive() && path?.trim()) this.#loadConfigFile(path, false);
                 });
                 jsonMenu.addItem(`Reload from last file${hasFile ? `  (${shortPath})` : ''}`, () => {
                     if (props.customThemeFile?.trim()) this.#loadConfigFile(props.customThemeFile, true);
                 }, { disabled: !hasFile });
-                jsonMenu.addItem('Save Settings && Custom Themes to JSON…', () => {
+                jsonMenu.addItem('Save Settings & Custom Themes to JSON\u2026', () => {
                     const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Save Settings & Custom Themes', props.customThemeFile || 'profile\\volumeknob_config.json');
-                    if (path?.trim()) {
+                    if (c.isLive() && path?.trim()) {
                         const result = c.themes.saveToFile(path, null, c.properties);
                         if (result.ok) {
                             c.properties.set('customThemeFile', GdiUtils.sanitizePath(path));
@@ -3560,26 +3687,26 @@ class ContextMenuManager {
                         }
                     }
                 });
-                jsonMenu.addItem('Export All (Settings && All Themes)…', () => {
+                jsonMenu.addItem('Export All (Settings & All Themes)\u2026', () => {
                     const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Export All Settings & Themes', 'profile\\volumeknob_all_config.json');
-                    if (path?.trim()) {
+                    if (c.isLive() && path?.trim()) {
                         const result = c.themes.saveToFile(path, '*', c.properties);
                         if (result.ok) fb.ShowPopupMessage(`Exported all settings and ${result.count} theme(s) to:\n${path}`, VolumeConstants.SCRIPT_NAME);
                         else fb.ShowPopupMessage(`Export failed:\n\n${result.error || 'Unknown error'}`, VolumeConstants.SCRIPT_NAME);
                     }
                 });
-                jsonMenu.addItem('Export Template (Built-in Themes Only)…', () => {
+                jsonMenu.addItem('Export Template (Built-in Themes Only)\u2026', () => {
                     const path = GdiUtils.prompt('Enter the full path to save the JSON configuration file:', 'Export Built-in Theme Template', 'profile\\volumeknob_theme_template.json');
-                    if (path?.trim()) {
+                    if (c.isLive() && path?.trim()) {
                         const result = c.themes.exportTemplate(path, c.properties);
                         if (result.ok) fb.ShowPopupMessage(`Template exported (${result.count} built-in themes) to:\n${path}`, VolumeConstants.SCRIPT_NAME);
                         else fb.ShowPopupMessage(`Export failed:\n\n${result.error || 'Unknown error'}`, VolumeConstants.SCRIPT_NAME);
                     }
                 });
                 jsonMenu.addSeparator();
-                jsonMenu.addItem(`Set Default JSON File Path…${hasFile ? `  (${shortPath})` : ''}`, () => {
+                jsonMenu.addItem(`Set Default JSON File Path\u2026${hasFile ? `  (${shortPath})` : ''}`, () => {
                     const path = GdiUtils.prompt('Enter default path for custom config JSON file:', 'Set Default Save Path', props.customThemeFile || 'profile\\volumeknob_config.json');
-                    if (path?.trim()) {
+                    if (c.isLive() && path?.trim()) {
                         c.properties.set('customThemeFile', GdiUtils.sanitizePath(path));
                         fb.ShowPopupMessage(`Default save path set to:\n${path}`, VolumeConstants.SCRIPT_NAME);
                     }
@@ -3587,15 +3714,15 @@ class ContextMenuManager {
             });
 
             themeMenu.addSubMenu('Theme Creator', (creatorMenu) => {
-                creatorMenu.addItem('1. Set Background Color…', () => this.#doColorPicker('Background', 'bg'));
+                creatorMenu.addItem('1. Set Background Color\u2026', () => this.#doColorPicker('Background', 'bg'));
                 creatorMenu.addItem('2. Set Main Dial (Inner Face Color)...', () => this.#doColorPicker('Main Dial (Inner Face)', 'inner'));
                 creatorMenu.addItem('3. Set Outer Ring (Knob Body Color)...', () => this.#doColorPicker('Outer Ring (Knob Body)', 'knob'));
-                creatorMenu.addItem('4. Set Tick Marks Color…', () => this.#doColorPicker('Tick Marks', 'tick'));
+                creatorMenu.addItem('4. Set Tick Marks Color\u2026', () => this.#doColorPicker('Tick Marks', 'tick'));
                 creatorMenu.addItem('5. Set Dial Marker (Pointer Color)...', () => this.#doColorPicker('Dial Marker (Pointer)', 'marker'));
                 creatorMenu.addSeparator();
-                creatorMenu.addItem('Save Custom Theme…', () => this.#doFinalizeTheme());
+                creatorMenu.addItem('Save Custom Theme\u2026', () => this.#doFinalizeTheme());
                 creatorMenu.addSeparator();
-                creatorMenu.addSubMenu('Remove Custom Theme…', (remMenu) => {
+                creatorMenu.addSubMenu('Remove Custom Theme\u2026', (remMenu) => {
                     if (customs.length) {
                         for (const ct of customs) {
                             remMenu.addItem(ct.name, () => this.#doRemoveCustomTheme(ct.name));
@@ -3609,22 +3736,20 @@ class ContextMenuManager {
 
         // 2. View
         m.addSubMenu('View', (viewMenu) => {
-            viewMenu.addSubMenu('Dial Sweep Range && Scaling', (rangeMenu) => {
+            viewMenu.addSubMenu('Dial Sweep Range & Scaling', (rangeMenu) => {
                 const sweeps = [
-                    [270, '270° (Compact)'],
-                    [280, '280°'],
-                    [290, '290° (Default)'],
-                    [300, '300° (Wide)']
+                    [270, '270\u00B0 (Compact)'],
+                    [280, '280\u00B0'],
+                    [290, '290\u00B0 (Default)'],
+                    [300, '300\u00B0 (Wide)']
                 ];
                 for (const [deg, label] of sweeps) {
                     rangeMenu.addItem(label, () => {
                         if (deg !== props.sweepRange) {
                             VolumeConfig.sweepRangeDeg = deg;
                             c.properties.set('sweepRange', deg);
-                            c.state.invalidateGeometry();
-                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                            VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                            c.state.requestRepaint();
+                            this.#invalidateScene(false, false, true);
+                            VolumeEngine.syncFromFoobar(c.state, c.properties.values, true, false);
                         }
                     }, { radio: props.sweepRange === deg });
                 }
@@ -3632,30 +3757,25 @@ class ContextMenuManager {
                 rangeMenu.addItem('Volume Scale: Non-Linear (Hearing Optimized)', () => {
                     c.properties.set('volumeScalingMode', 0);
                     VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                    c.state.requestRepaint();
                 }, { radio: props.volumeScalingMode === 0 });
                 rangeMenu.addItem('Volume Scale: Linear dB (-100dB to 0dB)', () => {
                     c.properties.set('volumeScalingMode', 1);
                     VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                    c.state.requestRepaint();
                 }, { radio: props.volumeScalingMode === 1 });
             });
 
             viewMenu.addSeparator();
-            viewMenu.addItem('Rotate Dial (Procedural && Custom Image)', () => {
+            viewMenu.addItem('Rotate Dial (Procedural & Custom Image)', () => {
                 c.properties.set('spinDialImage', !props.spinDialImage);
-                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                c.state.requestRepaint();
+                this.#invalidateScene(false, false, false);
             }, { checked: props.spinDialImage });
             viewMenu.addItem('Show Outer Ring (Solid Classic)', () => {
                 c.properties.set('showOuterRing', !props.showOuterRing);
-                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                c.state.requestRepaint();
+                this.#invalidateScene(false, false, false);
             }, { checked: props.showOuterRing });
             viewMenu.addItem('Show Tick Marks', () => {
                 c.properties.set('showTicks', !props.showTicks);
-                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                c.state.requestRepaint();
+                this.#invalidateScene(false, false, false);
             }, { checked: props.showTicks });
             viewMenu.addItem('Show Dial Pointer (Indicator)', () => {
                 c.properties.set('showDialMarker', !props.showDialMarker);
@@ -3664,20 +3784,19 @@ class ContextMenuManager {
 
             viewMenu.addSeparator();
             viewMenu.addSubMenu('Sync Styles', (syncMenu) => {
-                syncMenu.addSubMenu('LCD Themes (Peak && Timer)', (lcdMenu) => {
-                    lcdMenu.addItem('Sync LCD Theme (PeakMeter && Timer)', () => {
+                syncMenu.addSubMenu('LCD Themes (Peak & Timer)', (lcdMenu) => {
+                    lcdMenu.addItem('Sync LCD Theme (PeakMeter & Timer)', () => {
                         const next = !props.syncLcdTheme;
                         c.properties.set('syncLcdTheme', next);
                         if (next) {
                             try { window.NotifyOthers('LcdThemeSync', c.properties.values.currentLcdTheme); } catch {}
                         }
                         c.showNotification(`LCD Theme Sync: ${next ? 'ON' : 'OFF'}`);
-                        window.Repaint();
                     }, { checked: props.syncLcdTheme });
 
                     lcdMenu.addItem('Show LCD Sync Button', () => {
                         c.properties.set('showLcdSyncBtn', !props.showLcdSyncBtn);
-                        window.Repaint();
+                        c.state.requestFullRepaint();
                     }, { checked: props.showLcdSyncBtn });
 
                     lcdMenu.addSeparator();
@@ -3694,16 +3813,16 @@ class ContextMenuManager {
 
                 syncMenu.addSeparator();
                 syncMenu.addSubMenu('Button Position', (posMenu) => {
-                    posMenu.addItem('Top of Panel', () => { c.properties.set('syncBtnPosition', 'top'); window.Repaint(); }, { radio: props.syncBtnPosition !== 'bottom' });
-                    posMenu.addItem('Bottom of Panel', () => { c.properties.set('syncBtnPosition', 'bottom'); window.Repaint(); }, { radio: props.syncBtnPosition === 'bottom' });
+                    posMenu.addItem('Top of Panel', () => { c.properties.set('syncBtnPosition', 'top'); c.state.requestFullRepaint(); }, { radio: props.syncBtnPosition !== 'bottom' });
+                    posMenu.addItem('Bottom of Panel', () => { c.properties.set('syncBtnPosition', 'bottom'); c.state.requestFullRepaint(); }, { radio: props.syncBtnPosition === 'bottom' });
                 });
                 syncMenu.addSubMenu('LCD Button Side', (sideMenu) => {
-                    sideMenu.addItem('Left', () => { c.properties.set('lcdBtnSide', 'left'); c.isLcdBtnHovered = false; window.Repaint(); }, { radio: props.lcdBtnSide === 'left' });
-                    sideMenu.addItem('Right', () => { c.properties.set('lcdBtnSide', 'right'); c.isLcdBtnHovered = false; window.Repaint(); }, { radio: props.lcdBtnSide !== 'left' });
+                    sideMenu.addItem('Left', () => { c.properties.set('lcdBtnSide', 'left'); c.isLcdBtnHovered = false; c.state.requestFullRepaint(); }, { radio: props.lcdBtnSide === 'left' });
+                    sideMenu.addItem('Right', () => { c.properties.set('lcdBtnSide', 'right'); c.isLcdBtnHovered = false; c.state.requestFullRepaint(); }, { radio: props.lcdBtnSide !== 'left' });
                 });
                 syncMenu.addItem('Show Button Text (LCD)', () => {
                     c.properties.set('syncBtnShowText', !props.syncBtnShowText);
-                    window.Repaint();
+                    c.state.requestFullRepaint();
                 }, { checked: props.syncBtnShowText });
             });
         });
@@ -3725,9 +3844,7 @@ class ContextMenuManager {
                 for (const [mode, label] of dialModes) {
                     dialMenu.addItem(label, () => {
                         DialPresets.apply(c.properties, mode);
-                        c.dialRenderer.invalidate();
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        c.state.requestRepaint();
+                        this.#invalidateScene(false, true, false);
                     }, { radio: props.dialMode === mode });
                 }
                 dialMenu.addSeparator();
@@ -3740,39 +3857,36 @@ class ContextMenuManager {
                                 c.properties.set('customDialImage', imgName);
                                 c.properties.set('dialMode', VolumeConstants.DIAL_MODE.IMAGE);
                                 DialPresets.normaliseMarker(c.properties, VolumeConstants.DIAL_MODE.IMAGE);
-                                c.dialRenderer.invalidate();
-                                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                                c.state.requestRepaint();
+                                this.#invalidateScene(false, true, false);
                             }, { radio: props.dialMode === VolumeConstants.DIAL_MODE.IMAGE && props.customDialImage === imgName });
                         }
                     }
                 });
             });
 
-            appearMenu.addSubMenu('Markers && Pointer', (markerMenu) => {
+            appearMenu.addSubMenu('Markers & Pointer', (markerMenu) => {
                 markerMenu.addSubMenu('Tick Mark Style', (tickMenu) => {
                     const tickLabels = [
-                        'Uniform Lines', 'Lines (Major && Minor)', 'Precision Dots / Pips',
+                        'Uniform Lines', 'Lines (Major & Minor)', 'Precision Dots / Pips',
                         'Milled Studio Wedges (Blocks)', 'Precision Diamond Pips',
                         'Laboratory Bounded Arc', 'Min / Max Text Arc', 'Precision Dots + Outer Arc'
                     ];
                     tickLabels.forEach((label, i) => {
                         tickMenu.addItem(label, () => {
                             c.properties.set('tickStyle', i);
-                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                            c.state.requestRepaint();
+                            this.#invalidateScene(false, false, false);
                         }, { radio: props.tickStyle === i });
                     });
                     tickMenu.addSeparator();
                     tickMenu.addItem(`Tick Margin Slider... (Current: ${props.tickMargin}px)`, () => {
                         HudManager.activeSlider = 'TickMargin';
                         HudManager.clearTimer();
-                        window.Repaint();
+                        c.state.requestFullRepaint();
                     });
                     tickMenu.addItem(`Tick Size Slider... (Current: +${props.tickSizeBonus}%)`, () => {
                         HudManager.activeSlider = 'TickSize';
                         HudManager.clearTimer();
-                        window.Repaint();
+                        c.state.requestFullRepaint();
                     });
                 });
 
@@ -3786,8 +3900,7 @@ class ContextMenuManager {
                     majLabels.forEach((label, i) => {
                         majMenu.addItem(label, () => {
                             c.properties.set('majorTickInterval', i);
-                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                            c.state.requestRepaint();
+                            this.#invalidateScene(false, false, false);
                         }, { radio: props.majorTickInterval === i });
                     });
                 });
@@ -3818,12 +3931,11 @@ class ContextMenuManager {
                 markerMenu.addSeparator();
                 markerMenu.addItem('Lit Level Arc (Volume Ring)', () => {
                     c.properties.set('levelArc', !props.levelArc);
-                    this.#invalidateScene();
+                    this.#invalidateScene(false, false, true);
                 }, { checked: props.levelArc });
                 markerMenu.addItem('Lit Tick Marks (Follow Volume)', () => {
                     c.properties.set('litTicks', !props.litTicks);
-                    c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                    c.state.requestRepaint();
+                    this.#invalidateScene(false, false, false);
                 }, { checked: props.litTicks });
             });
 
@@ -3833,11 +3945,11 @@ class ContextMenuManager {
                     glowMenu.addItem('LCD Theme Colour (follows Sync Styles)', () => { c.properties.set('glowSource', 'lcd'); c.state.requestRepaint(); }, { radio: props.glowSource === 'lcd' });
                     glowMenu.addItem('Custom Colour', () => { c.properties.set('glowSource', 'custom'); c.state.requestRepaint(); }, { radio: props.glowSource === 'custom' });
                     glowMenu.addSeparator();
-                    glowMenu.addItem('Set Custom Glow Colour…', () => {
+                    glowMenu.addItem('Set Custom Glow Colour\u2026', () => {
                         const startArgb = (props.customGlowColor >>> 0) || c.themes.get(props.theme).marker;
                         let picked = -1;
                         try { picked = utils.ColourPicker(window.ID, startArgb); } catch { picked = -1; }
-                        if (picked !== null && picked !== undefined && picked !== -1) {
+                        if (c.isLive() && picked !== null && picked !== undefined && picked !== -1) {
                             const newArgb = (0xFF000000 | picked) >>> 0;
                             c.properties.set('customGlowColor', newArgb);
                             c.properties.set('glowSource', 'custom');
@@ -3859,8 +3971,7 @@ class ContextMenuManager {
                 for (const [mode, label] of bgModes) {
                     bgMenu.addItem(label, () => {
                         c.properties.set('bgMode', mode);
-                        c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                        c.state.requestRepaint();
+                        this.#invalidateScene(true, false, false);
                     }, { radio: props.bgMode === mode });
                 }
                 bgMenu.addSeparator();
@@ -3872,26 +3983,23 @@ class ContextMenuManager {
                             imgMenu.addItem(imgName, () => {
                                 c.properties.set('customBgImage', imgName);
                                 c.properties.set('bgMode', VolumeConstants.BG_MODE.IMAGE);
-                                c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                                c.state.requestRepaint();
+                                this.#invalidateScene(true, false, false);
                             }, { radio: props.bgMode === VolumeConstants.BG_MODE.IMAGE && props.customBgImage === imgName });
                         }
                     }
                 });
             });
 
-            appearMenu.addSubMenu('Overlays && FX', (fxMenu) => {
+            appearMenu.addSubMenu('Overlays & FX', (fxMenu) => {
                 fxMenu.addItem('Ambient Occlusion (Dial Face Shadow)', () => {
                     c.properties.set('showDropShadow', !props.showDropShadow);
-                    this.#invalidateScene();
+                    this.#invalidateScene(false, false, true);
                 }, { checked: props.showDropShadow });
                 fxMenu.addSeparator();
 
                 fxMenu.addItem('Enable Specular Highlights', () => {
                     c.properties.set('showHighlight', !props.showHighlight);
-                    c.dialRenderer.invalidate();
-                    c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                    c.state.requestRepaint();
+                    this.#invalidateScene(false, true, false);
                 }, { checked: props.showHighlight });
                 fxMenu.addSeparator();
 
@@ -3912,38 +4020,35 @@ class ContextMenuManager {
                     lightStyles.forEach((label, i) => {
                         styleMenu.addItem(label, () => {
                             c.properties.set('dialLightStyle', i);
-                            c.dialRenderer.invalidate();
-                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                            c.state.requestRepaint();
+                            this.#invalidateScene(false, true, false);
                         }, { radio: props.dialLightStyle === i });
                     });
                 }, !props.showHighlight);
 
-                fxMenu.addSubMenu('Specular Position (360° Arc)', (angleMenu) => {
+                fxMenu.addSubMenu('Specular Position (360\u00B0 Arc)', (angleMenu) => {
                     const angles = [
-                        [315, 'Top-Left (315° - Audio Console Standard)'],
-                        [0,   'Top / Overhead (0° - 12:00)'],
-                        [45,  'Top-Right (45° - 1:30)'],
-                        [90,  'Right / Side (90° - 3:00)'],
-                        [135, 'Bottom-Right (135° - 4:30)'],
-                        [180, 'Bottom / Underlit (180° - 6:00)'],
-                        [225, 'Bottom-Left (225° - 7:30)'],
-                        [270, 'Left / Side (270° - 9:00)']
+                        [315, 'Top-Left (315\u00B0 - Audio Console Standard)'],
+                        [0,   'Top / Overhead (0\u00B0 - 12:00)'],
+                        [45,  'Top-Right (45\u00B0 - 1:30)'],
+                        [90,  'Right / Side (90\u00B0 - 3:00)'],
+                        [135, 'Bottom-Right (135\u00B0 - 4:30)'],
+                        [180, 'Bottom / Underlit (180\u00B0 - 6:00)'],
+                        [225, 'Bottom-Left (225\u00B0 - 7:30)'],
+                        [270, 'Left / Side (270\u00B0 - 9:00)']
                     ];
+                    const presetAngles = angles.map(a => a[0]);
                     for (const [deg, label] of angles) {
                         angleMenu.addItem(label, () => {
                             c.properties.set('dialLightAngle', deg);
-                            c.dialRenderer.invalidate();
-                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                            c.state.requestRepaint();
+                            this.#invalidateScene(false, true, false);
                         }, { radio: props.dialLightAngle === deg });
                     }
                     angleMenu.addSeparator();
-                    angleMenu.addItem(`Interactive 360° Arc Slider... (Current: ${props.dialLightAngle}°)`, () => {
+                    angleMenu.addItem(`Interactive 360\u00B0 Arc Slider... (Current: ${props.dialLightAngle}\u00B0)`, () => {
                         HudManager.activeSlider = 'LightAngle';
                         HudManager.clearTimer();
-                        window.Repaint();
-                    });
+                        c.state.requestFullRepaint();
+                    }, { radio: !presetAngles.includes(props.dialLightAngle) });
                 }, !props.showHighlight);
 
                 fxMenu.addSubMenu('Specular Strength', (strMenu) => {
@@ -3954,32 +4059,31 @@ class ContextMenuManager {
                         [150, 'Vivid (150%)'],
                         [200, 'Maximum Sheen (200%)']
                     ];
+                    const presetStrengths = strengths.map(s => s[0]);
                     for (const [val, label] of strengths) {
                         strMenu.addItem(label, () => {
                             c.properties.set('dialLightStrength', val);
-                            c.dialRenderer.invalidate();
-                            c.sceneCache.invalidate(c.bgRenderer, c.dialRenderer);
-                            c.state.requestRepaint();
+                            this.#invalidateScene(false, true, false);
                         }, { radio: props.dialLightStrength === val });
                     }
                     strMenu.addSeparator();
                     strMenu.addItem(`Interactive Strength Slider... (Current: ${props.dialLightStrength}%)`, () => {
                         HudManager.activeSlider = 'LightStrength';
                         HudManager.clearTimer();
-                        window.Repaint();
-                    });
+                        c.state.requestFullRepaint();
+                    }, { radio: !presetStrengths.includes(props.dialLightStrength) });
                 }, !props.showHighlight);
             });
         });
 
         m.addItem('Randomizer (Ctrl+Left Click)', () => this.doRandom());
-        m.addItem('Save Custom Theme…', () => this.#doFinalizeTheme());
+        m.addItem('Save Custom Theme\u2026', () => this.#doFinalizeTheme());
 
         m.addSeparator();
 
         // 4. Artwork
         m.addSubMenu('Artwork', (artMenu) => {
-            artMenu.addItem('Clear Image Cache && Reload', () => {
+            artMenu.addItem('Clear Image Cache & Reload', () => {
                 c.assetManager.clear();
                 c.assetManager.getAvailableImages(true);
                 this.#invalidateScene();
@@ -3992,17 +4096,14 @@ class ContextMenuManager {
                 c.properties.resetVisuals(c.themes, c.state);
                 c.themes.clearPreview();
                 this.#invalidateScene();
-                VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                c.state.requestRepaint();
+                VolumeEngine.syncFromFoobar(c.state, c.properties.values, true, false);
             });
-            maintMenu.addItem('Factory Reset (All Settings && Themes)...', () => {
+            maintMenu.addItem('Factory Reset (All Settings & Themes)...', () => {
                 const confirm = GdiUtils.prompt('Type YES to perform a factory reset (resets all settings, custom images and theme paths):', 'Confirm Factory Reset', '');
-                if (confirm?.toUpperCase() === 'YES') {
+                if (c.isLive() && confirm?.trim().toUpperCase() === 'YES') {
                     c.properties.resetAll(c.themes, c.state);
                     c.themes.clearPreview();
-                    for (const ct of [...c.themes.customThemes]) {
-                        c.themes.removeCustom(ct.name);
-                    }
+                    c.themes.clearCustomThemes();
                     try {
                         window.SetProperty('VolumeKnob.CustomThemes', null);
                         window.SetProperty('VolumeKnob.DraftTheme', null);
@@ -4010,13 +4111,14 @@ class ContextMenuManager {
                     c.themes.seedDraftFromTheme(c.themes.get(c.properties.values.theme));
                     c.assetManager.clear();
                     this.#invalidateScene();
-                    VolumeEngine.syncFromFoobar(c.state, c.properties.values);
-                    c.state.requestRepaint();
+                    VolumeEngine.syncFromFoobar(c.state, c.properties.values, true, false);
                 }
             });
         });
 
         const selected = m.track(x, y);
+        if (!c.isLive()) return true;
+
         const wasHovered = c.isLcdBtnHovered;
         c.isLcdBtnHovered = false;
         c.refreshSyncTooltip();
@@ -4033,7 +4135,6 @@ class VolumeKnobController {
     #wasHidden = false;
     #notifyText = '';
     #notifyTimeout = null;
-    #notifyFont = null;
     isLcdBtnHovered = false;
     #syncTooltip = null;
     #pauseFlash = true;
@@ -4052,6 +4153,14 @@ class VolumeKnobController {
         this.state = new VolumeState();
         this.mainRenderer = new MainRenderer();
         this.contextMenu = new ContextMenuManager(this);
+    }
+
+    isLive() {
+        return this.#panelState === VolumeConstants.LIFECYCLE.LIVE;
+    }
+
+    isShutdown() {
+        return this.#panelState === VolumeConstants.LIFECYCLE.SHUTDOWN;
     }
 
     init() {
@@ -4083,17 +4192,20 @@ class VolumeKnobController {
 
         this.#startupTimer = window.SetTimeout(() => {
             this.#startupTimer = null;
-            if (this.#panelState === VolumeConstants.LIFECYCLE.SHUTDOWN) return;
+            if (!this.isLive()) return;
             try { 
                 const res = this.themes.loadFromFile(this.properties.values.customThemeFile, this.properties, false, this.state);
                 if (res?.ok) {
-                    if (pendingCustomTheme && this.themes.has(pendingCustomTheme)) {
+                    const matchedPending = Boolean(pendingCustomTheme && this.themes.has(pendingCustomTheme));
+                    const updatedActive = Array.isArray(res.loadedNames) && res.loadedNames.includes(this.properties.values.theme);
+                    if (matchedPending) {
                         this.properties.setTheme(pendingCustomTheme, this.themes, true, this.state);
                     }
-                    this.dialRenderer.invalidate();
-                    this.state.invalidateGeometry();
-                    this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
-                    this.state.requestRepaint();
+                    if (matchedPending || updatedActive) {
+                        this.state.invalidateGeometry();
+                        this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
+                        this.state.requestFullRepaint();
+                    }
                 }
             } catch {}
         }, 60);
@@ -4106,9 +4218,9 @@ class VolumeKnobController {
         this.#notifyTimeout = window.SetTimeout(() => {
             this.#notifyText = '';
             this.#notifyTimeout = null;
-            if (window.IsVisible) window.Repaint();
+            if (this.isLive()) this.state.requestFullRepaint();
         }, 1500);
-        if (window.IsVisible) window.Repaint();
+        if (this.isLive()) this.state.requestFullRepaint();
     }
 
     getSyncBtnMetrics() {
@@ -4126,11 +4238,21 @@ class VolumeKnobController {
         return { x, y: k.y, w: k.w, h: k.h };
     }
 
+    #hitTestLcdBtn(x, y) {
+        if (!this.properties.values.showLcdSyncBtn) return false;
+        const r = this.getLcdBtnRect();
+        return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    }
+
     repaintLcdBtn() {
         if (!window.IsVisible || window.Width <= 0 || window.Height <= 0 || !this.properties.values.showLcdSyncBtn) return;
         const r = this.getLcdBtnRect();
         const pad = GdiUtils.scale(6);
-        window.RepaintRect(Math.max(0, r.x - pad), Math.max(0, r.y - pad), r.w + pad * 2, r.h + pad * 2);
+        const rx = Math.max(0, r.x - pad);
+        const ry = Math.max(0, r.y - pad);
+        const rw = Math.min(window.Width - rx, r.w + pad * 2);
+        const rh = Math.min(window.Height - ry, r.h + pad * 2);
+        if (rw > 0 && rh > 0) window.RepaintRect(rx, ry, rw, rh);
     }
 
     setLcdThemeIndex(idx) {
@@ -4143,7 +4265,6 @@ class VolumeKnobController {
             try { window.NotifyOthers('LcdThemeSync', chosen.name); } catch {}
         }
         this.showNotification(`LCD Theme: ${chosen.name}${syncOn ? '' : ' (Sync OFF)'}`);
-        window.Repaint();
     }
 
     cycleLcdTheme(direction) {
@@ -4161,7 +4282,6 @@ class VolumeKnobController {
             try { window.NotifyOthers('LcdThemeSync', chosen.name); } catch {}
         }
         this.showNotification(`LCD Theme: ${chosen.name}${syncOn ? '' : ' (Sync OFF)'}`);
-        window.Repaint();
     }
 
     #scaleColour(col, f) {
@@ -4179,30 +4299,37 @@ class VolumeKnobController {
         const edge = this.#scaleColour(theme.knob, 1.35);
         gr.FillSolidRect(r.x, r.y, r.w, r.h, GdiUtils.setAlpha(fill, hovered ? 235 : 190));
         gr.DrawRect(r.x, r.y, r.w, r.h, 1, GdiUtils.setAlpha(edge, hovered ? 230 : 150));
-        gr.FillSolidRect(r.x + 1, r.y + 1, r.w - 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), hovered ? 28 : 14));
+        gr.FillSolidRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), hovered ? 28 : 14));
     }
 
     #drawSyncLed(gr, cx, cy, radius, col, syncOn, blinkWhenPaused = false) {
         const playing = fb.IsPlaying && !fb.IsPaused;
         const blinking = blinkWhenPaused && fb.IsPlaying && fb.IsPaused;
-        if (!syncOn && !playing && !blinking) {
-            const ring = GdiUtils.setAlpha(this.#scaleColour(col, 0.55), 170);
-            gr.FillEllipse(cx - radius, cy - radius, radius * 2, radius * 2, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 150));
-            gr.DrawEllipse(cx - radius, cy - radius, radius * 2, radius * 2, 1, ring);
-            return;
-        }
-        const bright = playing || (blinking && this.#pauseFlash);
-        const body = bright ? col : this.#scaleColour(col, blinking ? 0.22 : 0.5);
-        if (bright) {
-            gr.DrawEllipse(cx - radius - 2, cy - radius - 2, (radius + 2) * 2, (radius + 2) * 2, 1, GdiUtils.setAlpha(col, 55));
-            gr.DrawEllipse(cx - radius - 1, cy - radius - 1, (radius + 1) * 2, (radius + 1) * 2, 1, GdiUtils.setAlpha(col, 140));
-        } else if (!blinking) {
-            gr.DrawEllipse(cx - radius - 1, cy - radius - 1, (radius + 1) * 2, (radius + 1) * 2, 1, GdiUtils.setAlpha(col, 45));
-        }
-        gr.FillEllipse(cx - radius, cy - radius, radius * 2, radius * 2, body);
-        if (bright) {
-            const hl = Math.max(1, Math.floor(radius / 2));
-            gr.FillEllipse(cx - hl, cy - radius + 1, hl, hl, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 150));
+        const s1 = Math.max(1, GdiUtils.scale(1));
+        const s2 = Math.max(2, GdiUtils.scale(2));
+        gr.SetSmoothingMode(2);
+        try {
+            if (!syncOn && !playing && !blinking) {
+                const ring = GdiUtils.setAlpha(this.#scaleColour(col, 0.55), 170);
+                gr.FillEllipse(cx - radius, cy - radius, radius * 2, radius * 2, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 150));
+                gr.DrawEllipse(cx - radius, cy - radius, radius * 2, radius * 2, 1, ring);
+                return;
+            }
+            const bright = playing || (blinking && this.#pauseFlash);
+            const body = bright ? col : this.#scaleColour(col, blinking ? 0.22 : 0.5);
+            if (bright) {
+                gr.DrawEllipse(cx - radius - s2, cy - radius - s2, (radius + s2) * 2, (radius + s2) * 2, 1, GdiUtils.setAlpha(col, 55));
+                gr.DrawEllipse(cx - radius - s1, cy - radius - s1, (radius + s1) * 2, (radius + s1) * 2, 1, GdiUtils.setAlpha(col, 140));
+            } else if (!blinking) {
+                gr.DrawEllipse(cx - radius - s1, cy - radius - s1, (radius + s1) * 2, (radius + s1) * 2, 1, GdiUtils.setAlpha(col, 45));
+            }
+            gr.FillEllipse(cx - radius, cy - radius, radius * 2, radius * 2, body);
+            if (bright) {
+                const hl = Math.max(1, Math.floor(radius / 2));
+                gr.FillEllipse(cx - hl, cy - radius + s1, hl, hl, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 150));
+            }
+        } finally {
+            try { gr.SetSmoothingMode(0); } catch {}
         }
     }
 
@@ -4217,7 +4344,7 @@ class VolumeKnobController {
         try {
             if (!this.#syncTooltip) {
                 this.#syncTooltip = window.CreateTooltip('Segoe UI', GdiUtils.scale(12));
-                if (this.#syncTooltip) this.#syncTooltip.SetMaxWidth(500);
+                if (this.#syncTooltip) this.#syncTooltip.SetMaxWidth(GdiUtils.scale(500));
             }
             if (!this.#syncTooltip) return;
             this.#syncTooltip.Text = text;
@@ -4227,7 +4354,7 @@ class VolumeKnobController {
     }
 
     #updatePauseBlink() {
-        const shouldBlink = fb.IsPlaying && fb.IsPaused && this.properties.values.showLcdSyncBtn && window.IsVisible && window.Width > 0 && window.Height > 0;
+        const shouldBlink = this.isLive() && fb.IsPlaying && fb.IsPaused && this.properties.values.showLcdSyncBtn && window.IsVisible && window.Width > 0 && window.Height > 0;
         if (!shouldBlink) {
             if (this.#pauseTimer) { window.ClearInterval(this.#pauseTimer); this.#pauseTimer = null; }
             this.#pauseFlash = true;
@@ -4236,7 +4363,7 @@ class VolumeKnobController {
         if (this.#pauseTimer) return;
         this.#pauseFlash = true;
         this.#pauseTimer = window.SetInterval(() => {
-            if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE || !fb.IsPlaying || !fb.IsPaused || !this.properties.values.showLcdSyncBtn || !window.IsVisible || window.Width <= 0 || window.Height <= 0) {
+            if (!this.isLive() || !fb.IsPlaying || !fb.IsPaused || !this.properties.values.showLcdSyncBtn || !window.IsVisible || window.Width <= 0 || window.Height <= 0) {
                 this.#updatePauseBlink();
                 return;
             }
@@ -4246,7 +4373,7 @@ class VolumeKnobController {
     }
 
     onPlaybackStateChange() {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
+        if (!this.isLive()) return;
         this.#updatePauseBlink();
         this.repaintLcdBtn();
     }
@@ -4270,10 +4397,14 @@ class VolumeKnobController {
         const font = showText ? HudManager.getFont(8, true) : null;
         if (font) {
             const textX = dotX + dotRadius + GdiUtils.scale(4);
-            const textW = r.x + r.w - textX;
+            const textW = Math.max(0, r.x + r.w - textX);
             const textCol = syncOn ? GdiUtils.setAlpha(GdiUtils.RGB(225, 230, 235), 230) : GdiUtils.setAlpha(GdiUtils.RGB(135, 140, 145), 180);
             gr.SetTextRenderingHint(4);
-            gr.DrawString('LCD', font, textCol, textX, r.y - 1, textW, r.h, 0x11000000 | 0x00000004);
+            try {
+                gr.DrawString('LCD', font, textCol, textX, r.y - 1, textW, r.h, 0x11000000 | 0x00000004);
+            } finally {
+                try { gr.SetTextRenderingHint(0); } catch {}
+            }
         }
     }
 
@@ -4301,8 +4432,7 @@ class VolumeKnobController {
         const nextDialMode = availableDialModes[nextIdx];
         DialPresets.apply(this.properties, nextDialMode);
 
-        this.dialRenderer.invalidate();
-        this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
+        this.sceneCache.invalidate(null, this.dialRenderer);
         this.showNotification(`Dial Face: ${labels[nextIdx]}`);
     }
 
@@ -4310,7 +4440,7 @@ class VolumeKnobController {
         const labels = ['Uniform', 'Major/Minor', 'Dots', 'Blocks', 'Diamonds', 'Bounded Arc', 'Min/Max Arc', 'Dots + Arc'];
         const nextStyle = (this.properties.values.tickStyle + direction + 8) % 8;
         this.properties.set('tickStyle', nextStyle);
-        this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
+        this.sceneCache.invalidate(null, null);
         this.showNotification(`Ticks: ${labels[nextStyle]}`);
     }
 
@@ -4342,7 +4472,6 @@ class VolumeKnobController {
             this.properties.set('markerStyle', nextMarker);
             this.showNotification(`Pointer: ${labels[nextMarker]}`);
         }
-        this.state.requestRepaint();
     }
 
     cycleBgMode(direction) {
@@ -4352,7 +4481,7 @@ class VolumeKnobController {
         if (curIdx === -1) curIdx = 0;
         const nextIdx = (curIdx + direction + availableBgModes.length) % availableBgModes.length;
         this.properties.set('bgMode', availableBgModes[nextIdx]);
-        this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
+        this.sceneCache.invalidate(this.bgRenderer, null);
         this.showNotification(`Backplate: ${labels[nextIdx]}`);
     }
 
@@ -4361,18 +4490,15 @@ class VolumeKnobController {
         const nextStyle = (this.properties.values.dialLightStyle + direction + 11) % 11;
         this.properties.set('dialLightStyle', nextStyle);
         if (!this.properties.values.showHighlight) this.properties.set('showHighlight', true);
-        this.dialRenderer.invalidate();
-        this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
+        this.sceneCache.invalidate(null, this.dialRenderer);
         this.showNotification(`Lighting: ${labels[nextStyle]}`);
     }
 
     onPaint(gr) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE || !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
+        if (!this.isLive() || !window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
 
         if (this.#wasHidden) {
             this.#wasHidden = false;
-            this.state.invalidateGeometry();
-            this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
             VolumeEngine.syncFromFoobar(this.state, this.properties.values, true, false);
         }
 
@@ -4385,26 +4511,33 @@ class VolumeKnobController {
         this.drawLcdSyncButton(gr);
 
         if (this.#notifyText && !HudManager.activeSlider) {
-            this.#notifyFont ??= gdi.Font('Segoe UI Semibold', GdiUtils.scale(11), 0);
-            if (this.#notifyFont) {
-                const boxH = Math.max(20, GdiUtils.scale(24));
-                const measured = Math.ceil(gr.MeasureString(this.#notifyText, this.#notifyFont, 0, 0, 10000, 10000).Width);
-                const boxW = Math.min(window.Width - GdiUtils.scale(20), Math.max(GdiUtils.scale(130), measured + GdiUtils.scale(24)));
-                const bx = Math.floor((window.Width - boxW) / 2);
-                const by = window.Height - Math.max(24, GdiUtils.scale(32));
+            const notifyFont = HudManager.getFont(11, false, 'Segoe UI Semibold');
+            if (notifyFont) {
+                const boxH = Math.min(window.Height, Math.max(20, GdiUtils.scale(24)));
+                const maxW = Math.max(10, window.Width - GdiUtils.scale(20));
+                const measured = GdiUtils.measureTextWidth(gr, this.#notifyText, notifyFont, GdiUtils.scale(130));
+                const boxW = Math.min(maxW, Math.max(GdiUtils.scale(130), measured + GdiUtils.scale(24)));
+                const bx = Math.max(0, Math.floor((window.Width - boxW) / 2));
+                const by = Math.max(0, window.Height - Math.max(boxH, GdiUtils.scale(32)));
                 gr.FillSolidRect(bx, by, boxW, boxH, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 190));
                 gr.SetTextRenderingHint(4);
-                gr.DrawString(this.#notifyText, this.#notifyFont, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
+                try {
+                    gr.DrawString(this.#notifyText, notifyFont, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), 240), bx, by, boxW, boxH, 0x11000000);
+                } finally {
+                    try { gr.SetTextRenderingHint(0); } catch {}
+                }
             }
         }
     }
 
     onSize(dpiChanged = false) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
+        if (!this.isLive()) return;
         const w = window.Width, h = window.Height;
         if (w <= 0 || h <= 0) {
             this.#wasHidden = true;
             this.state.stopAnimation();
+            this.state.clearDeferRepaint();
+            HudManager.clearTimer();
             if (this.#pauseTimer) { window.ClearInterval(this.#pauseTimer); this.#pauseTimer = null; }
             return;
         }
@@ -4414,10 +4547,6 @@ class VolumeKnobController {
                 window.MinWidth  = GdiUtils.scale(60);
                 window.MinHeight = GdiUtils.scale(60);
                 HudManager.invalidateFont();
-                if (this.#notifyFont?.Dispose) {
-                    try { this.#notifyFont.Dispose(); } catch {}
-                }
-                this.#notifyFont = null;
                 if (this.#syncTooltip?.Dispose) {
                     try { this.#syncTooltip.Dispose(); } catch {}
                 }
@@ -4425,70 +4554,56 @@ class VolumeKnobController {
                 this.#syncTipText = '';
             }
             this.state.invalidateGeometry();
-            this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
-            this.state.requestRepaint(true);
+            this.sceneCache.invalidate(this.bgRenderer, dpiChanged ? this.dialRenderer : null);
+            this.state.requestFullRepaint(true);
         }
     }
 
     onFocus(isFocused) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
-        if (isFocused) {
-            window.Repaint();
-        }
+        if (!this.isLive()) return;
+        if (isFocused) this.state.requestFullRepaint();
     }
 
     onColoursChanged() {
-        if (this.#panelState === VolumeConstants.LIFECYCLE.LIVE) {
-            this.dialRenderer.invalidate();
-            this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
-            this.state.requestRepaint();
-        }
+        // Panel uses ThemeManager themes exclusively (independent of DUI/CUI system colours).
     }
 
     onFontChanged() {
-        if (this.#panelState === VolumeConstants.LIFECYCLE.LIVE) {
-            const dpiChanged = GdiUtils.refreshDpi();
-            HudManager.invalidateFont();
-            if (this.#notifyFont?.Dispose) {
-                try { this.#notifyFont.Dispose(); } catch {}
-            }
-            this.#notifyFont = null;
-            if (this.#syncTooltip?.Dispose) {
-                try { this.#syncTooltip.Dispose(); } catch {}
-            }
-            this.#syncTooltip = null;
-            this.#syncTipText = '';
-            if (dpiChanged) {
-                window.MinWidth  = GdiUtils.scale(60);
-                window.MinHeight = GdiUtils.scale(60);
-                this.state.invalidateGeometry();
-                this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
-            }
-            this.state.requestRepaint();
+        if (!this.isLive()) return;
+        const dpiChanged = GdiUtils.refreshDpi();
+        HudManager.invalidateFont();
+        if (this.#syncTooltip?.Dispose) {
+            try { this.#syncTooltip.Dispose(); } catch {}
         }
+        this.#syncTooltip = null;
+        this.#syncTipText = '';
+        if (dpiChanged) {
+            window.MinWidth  = GdiUtils.scale(60);
+            window.MinHeight = GdiUtils.scale(60);
+            this.state.invalidateGeometry();
+            this.sceneCache.invalidate(this.bgRenderer, this.dialRenderer);
+        }
+        this.state.requestFullRepaint();
     }
 
     onVolumeChange() {
-        if (this.#panelState === VolumeConstants.LIFECYCLE.LIVE && !this.state.dragging) {
+        if (this.isLive() && !this.state.dragging) {
             VolumeEngine.syncFromFoobar(this.state, this.properties.values, false);
         }
     }
 
     onPlaybackNewTrack() {
-        if (this.#panelState === VolumeConstants.LIFECYCLE.LIVE && !this.state.dragging) {
+        if (this.isLive() && !this.state.dragging) {
             VolumeEngine.syncFromFoobar(this.state, this.properties.values);
         }
     }
 
     onMouseLbtnDown(x, y, mask) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
 
-        if (this.properties.values.showLcdSyncBtn) {
-            const r = this.getLcdBtnRect();
-            if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
-                this.cycleLcdTheme(1);
-                return true;
-            }
+        if (this.#hitTestLcdBtn(x, y)) {
+            this.cycleLcdTheme(1);
+            return true;
         }
 
         if (utils.IsKeyPressed(0x11) || (mask && (mask & 8))) {
@@ -4505,16 +4620,15 @@ class VolumeKnobController {
     }
 
     onMouseLbtnUp() {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
         return InputManager.handleDragEnd(this.state, this.properties.values);
     }
 
     onMouseMove(x, y, mask) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
 
         if (this.properties.values.showLcdSyncBtn) {
-            const r = this.getLcdBtnRect();
-            const hovered = (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+            const hovered = this.#hitTestLcdBtn(x, y);
             if (hovered !== this.isLcdBtnHovered) {
                 this.isLcdBtnHovered = hovered;
                 this.refreshSyncTooltip();
@@ -4529,6 +4643,7 @@ class VolumeKnobController {
     }
 
     onMouseLeave() {
+        if (!this.isLive()) return;
         if (this.isLcdBtnHovered) {
             this.isLcdBtnHovered = false;
             this.refreshSyncTooltip();
@@ -4537,43 +4652,36 @@ class VolumeKnobController {
     }
 
     onMouseWheel(step) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
         if (!Number.isFinite(step) || step === 0) return false;
         if (HudManager.activeSlider) {
-            HudManager.adjustSlider(this.properties, this.dialRenderer, this.sceneCache, this.state, HudManager.activeSlider, step > 0 ? 1 : -1);
+            HudManager.adjustSlider(this, HudManager.activeSlider, step > 0 ? 1 : -1);
             return true;
         }
         return InputManager.handleWheel(step, this.state, this.properties.values);
     }
 
     onMouseLbtnDblclk(x, y, mask) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
-        if (this.properties.values.showLcdSyncBtn) {
-            const r = this.getLcdBtnRect();
-            if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
-                this.cycleLcdTheme(1);
-                return true;
-            }
+        if (!this.isLive()) return false;
+        if (this.#hitTestLcdBtn(x, y)) {
+            this.cycleLcdTheme(1);
+            return true;
         }
-        return InputManager.handleDoubleClick(x, y, this.state, window.Width, window.Height, this.properties.values, mask);
+        return InputManager.handleDoubleClick(x, y, this.state, window.Width, window.Height, this.properties.values, mask, () => this.isLive());
     }
 
     onMouseRbtnUp(x, y, mask) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
         if (mask & 4) return false;
 
-        if (this.properties.values.showLcdSyncBtn) {
-            const r = this.getLcdBtnRect();
-            if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
-                const nextSync = !this.properties.values.syncLcdTheme;
-                this.properties.set('syncLcdTheme', nextSync);
-                if (nextSync) {
-                    try { window.NotifyOthers('LcdThemeSync', this.properties.values.currentLcdTheme); } catch {}
-                }
-                this.showNotification(`LCD Theme Sync: ${nextSync ? 'ON' : 'OFF'}`);
-                window.Repaint();
-                return true;
+        if (this.#hitTestLcdBtn(x, y)) {
+            const nextSync = !this.properties.values.syncLcdTheme;
+            this.properties.set('syncLcdTheme', nextSync);
+            if (nextSync) {
+                try { window.NotifyOthers('LcdThemeSync', this.properties.values.currentLcdTheme); } catch {}
             }
+            this.showNotification(`LCD Theme Sync: ${nextSync ? 'ON' : 'OFF'}`);
+            return true;
         }
 
         this.contextMenu.show(x, y);
@@ -4581,24 +4689,24 @@ class VolumeKnobController {
     }
 
     onKeyDown(vkey) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return false;
+        if (!this.isLive()) return false;
 
         if (vkey === 0x1B) { // ESC
             if (HudManager.activeSlider) {
                 HudManager.activeSlider = null;
                 HudManager.clearTimer();
-                window.Repaint();
+                this.state.requestFullRepaint();
                 return true;
             }
         }
 
         if (HudManager.activeSlider) {
             if (vkey === 0x26 || vkey === 0x27) {
-                HudManager.adjustSlider(this.properties, this.dialRenderer, this.sceneCache, this.state, HudManager.activeSlider, 1);
+                HudManager.adjustSlider(this, HudManager.activeSlider, 1);
                 return true;
             }
             if (vkey === 0x28 || vkey === 0x25) {
-                HudManager.adjustSlider(this.properties, this.dialRenderer, this.sceneCache, this.state, HudManager.activeSlider, -1);
+                HudManager.adjustSlider(this, HudManager.activeSlider, -1);
                 return true;
             }
         }
@@ -4659,14 +4767,25 @@ class VolumeKnobController {
     }
 
     onNotifyData(name, info) {
-        if (this.#panelState !== VolumeConstants.LIFECYCLE.LIVE) return;
+        if (!this.isLive()) return;
 
-        if (name === 'LcdThemeSync' && typeof info === 'string') {
+        if (name === 'LcdThemeSync' && info !== null && info !== undefined) {
             if (!this.properties.values.syncLcdTheme) return;
             const themeName = String(info);
-            this.properties.set('currentLcdTheme', themeName);
-            this.refreshSyncTooltip();
-            if (window.IsVisible) window.Repaint();
+            if (themeName === '~Preview') return;
+            const idx = VolumeConstants.LCD_THEMES.findIndex(t => t.name.toLowerCase() === themeName.toLowerCase());
+            if (idx === -1) return;
+            const canonical = VolumeConstants.LCD_THEMES[idx].name;
+            if (this.properties.values.currentLcdTheme !== canonical) {
+                this.properties.set('currentLcdTheme', canonical);
+                this.refreshSyncTooltip();
+                if (window.IsVisible && window.Width > 0 && window.Height > 0) {
+                    if (this.properties.values.glowSource === 'lcd') {
+                        this.state.requestRepaint();
+                    }
+                    this.repaintLcdBtn();
+                }
+            }
         }
     }
 
@@ -4675,17 +4794,16 @@ class VolumeKnobController {
         this.#panelState = VolumeConstants.LIFECYCLE.SHUTDOWN;
         if (this.#startupTimer)  { window.ClearTimeout(this.#startupTimer);  this.#startupTimer = null; }
         if (this.#notifyTimeout) { window.ClearTimeout(this.#notifyTimeout); this.#notifyTimeout = null; }
-        this.properties.persistSync(this.themes);
+        if (this.#pauseTimer)    { window.ClearInterval(this.#pauseTimer);   this.#pauseTimer = null; }
         this.state.cleanup();
         this.sceneCache.cleanup(this.bgRenderer, this.dialRenderer);
         this.assetManager.clear();
         HudManager.clearTimer();
+        HudManager.activeSlider = null;
         HudManager.invalidateFont();
-        if (this.#notifyFont?.Dispose) {
-            try { this.#notifyFont.Dispose(); } catch {}
-        }
-        this.#notifyFont = null;
-        if (this.#pauseTimer) { window.ClearInterval(this.#pauseTimer); this.#pauseTimer = null; }
+        this.#notifyText = '';
+        this.isLcdBtnHovered = false;
+        this.#syncTipText = '';
         if (this.#syncTooltip) {
             try { this.#syncTooltip.Deactivate(); } catch {}
             try { this.#syncTooltip.Dispose(); } catch {}
@@ -4777,7 +4895,7 @@ function on_notify_data(name, info) {
 }
 
 function on_script_unload() { 
-    app.dispose(); 
+    if (app && typeof app.dispose === 'function') app.dispose(); 
 }
 
 // Initialize Controller
