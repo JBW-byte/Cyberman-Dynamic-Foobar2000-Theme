@@ -2,7 +2,7 @@
 
 /*
  * ==============================================================================================
- * SMP 64bit Library Omni v2.6 (Production Hardened, Zero-Idle & CRT Retro Architecture)
+ * SMP 64bit Library Omni v2.7 (Production Hardened, Zero-Idle & CRT Retro Architecture)
  * Unified Virtualized Library Tree Surface with Multi-Disc, Subfolder Aggregation & CRT FX
  * Production Release for foobar2000 v2+ x64 (Spider Monkey Panel)
  * ==============================================================================================
@@ -18,7 +18,7 @@
 
 window.DefineScript('Library_Omni', {
     author: 'L.E.D.',
-    version: '2.6',
+    version: '2.7',
     features: { grab_focus: true, drag_n_drop: true }
 });
 
@@ -6584,6 +6584,16 @@ class LibraryOmniController {
         }
     }
 
+    #repaintSearchBar() {
+        if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) return;
+        const lm = this.layoutMetrics;
+        if (!lm || lm.viewW <= 0 || lm.headerH <= 0) {
+            this.requestRepaint();
+            return;
+        }
+        window.RepaintRect(lm.viewX, lm.viewY, lm.viewW, lm.headerH);
+    }
+
     #stopBlinkTimer() {
         if (this.#blinkTimer) {
             window.ClearInterval(this.#blinkTimer);
@@ -6609,7 +6619,7 @@ class LibraryOmniController {
                 return;
             }
             this.blinkVisible = !this.blinkVisible;
-            this.requestRepaint();
+            this.#repaintSearchBar();
         }, 530);
     }
 
@@ -6624,7 +6634,7 @@ class LibraryOmniController {
             this.#stopBlinkTimer();
             this.blinkVisible = false;
         }
-        this.requestRepaint();
+        this.#repaintSearchBar();
     }
 
     artRefForNode(node) {

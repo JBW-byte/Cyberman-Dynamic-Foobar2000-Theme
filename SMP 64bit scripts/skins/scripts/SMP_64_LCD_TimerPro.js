@@ -1,6 +1,6 @@
 'use strict';
 		   // ======== AUTHOR L.E.D. AI ASSISTED ======== \\
-		  // ======== SMP 64bit LCD TimerPro v3.4 ========= \\
+		  // ======== SMP 64bit LCD TimerPro v3.5 ========= \\
 	     // ====== LCD Timer + CRT Mode + Proc Bezels ===== \\
 
   // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('SMP 64bit LCD TimerPro', { 
     author: 'L.E.D.', 
-    version: '3.4', 
+    version: '3.5', 
     features: { grab_focus: true } 
 });
 
@@ -4053,7 +4053,10 @@ class LcdTimerController {
                 const clockY = this.#layout.padT + (this.#layout.dh / 2) + this.config.vOffset - (this.#layout.clockSize / 2);
                 const clipY = Math.max(0, Math.round(clockY - padMargin));
                 const clipH = Math.min(window.Height - clipY, this.#layout.ghostH + (padMargin * 2) + Math.abs(this.config.vOffset));
-                if (clipH > 0) window.RepaintRect(0, clipY, window.Width, clipH);
+                const clockW = Math.max(this.#layout.ghostW || 0, this.#digitSprites.getStringWidth(timeStr) || 0);
+                const clipX = clockW > 0 ? Math.max(0, Math.round(this.#layout.padL + (this.#layout.dw - clockW) / 2 - padMargin)) : 0;
+                const clipW = clockW > 0 ? Math.min(window.Width - clipX, Math.ceil(clockW + padMargin * 2)) : window.Width;
+                if (clipW > 0 && clipH > 0) window.RepaintRect(clipX, clipY, clipW, clipH);
             }
         }
     }

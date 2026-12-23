@@ -1,6 +1,6 @@
 ﻿'use strict';
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Disc Spin V6.5 =======- \\
+		     // -======= SMP 64bit Disc Spin V6.6 =======- \\
 		    // -====== Spins Disc + Artwork + Cover ======- \\
 
     // ===================*** Foobar2000 64bit ***================== \\
@@ -19,7 +19,7 @@
 
 window.DefineScript('SMP 64bit Disc Spin', { 
     author: 'L.E.D.', 
-    version: '6.5',
+    version: '6.6',
     features: { grab_focus: true } 
 });
 
@@ -3406,6 +3406,14 @@ class DiscSpinController {
         gx: 0, gy: 0
     };
 
+    #paintMeta = {
+        valid: false, w: -1, h: -1,
+        borderSize: -1, interpRaw: -1,
+        crtMode: false, crtPhosphor: -1, crtBezel: -1, crtBezelSize: -1,
+        procBezelMode: -1, procBezelSize: -1, procBezelAccentSync: false, procBezelColor: -1,
+        b: 0, crtB: null, crtPal: null, interpMode: 5, procBezelAccent: 0, procW: 10, procH: 10
+    };
+
     #tf = {
         compound: fb.TitleFormat('$directory_path(%path%)\x01%artist%\x01%album%\x01$directory(%path%)\x01%discnumber%\x01%album artist%'),
         dirPath:  fb.TitleFormat('$directory_path(%path%)')
@@ -4451,11 +4459,35 @@ class DiscSpinController {
         const renderBmp = this.config.useAlbumArtOnly
             ? (this.#scaledDiscBmp || this.#coverImg || this.#discImgSource)
             : (this.#scaledDiscBmp || this.#discImg);
-        const cache      = this.#backdrop.cacheBmp;
-        const b          = this.scale(this.config.borderSize);
-        const procInsets = ProceduralBezelEngine.getInsets(this.config);
-        const crtB       = CrtOverlayEngine.getCrtBounds(this.config, procInsets);
-        const crtPal     = CrtOverlayEngine.getPhosphor(this.config);
+        const cache = this.#backdrop.cacheBmp;
+        const cfg   = this.config;
+        const pm    = this.#paintMeta;
+        if (!pm.valid || pm.w !== w || pm.h !== h ||
+            pm.borderSize !== cfg.borderSize || pm.interpRaw !== cfg.interpolationMode ||
+            pm.crtMode !== cfg.crtMode || pm.crtPhosphor !== cfg.crtPhosphor ||
+            pm.crtBezel !== cfg.crtBezel || pm.crtBezelSize !== cfg.crtBezelSize ||
+            pm.procBezelMode !== cfg.procBezelMode || pm.procBezelSize !== cfg.procBezelSize ||
+            pm.procBezelAccentSync !== cfg.procBezelAccentSync || pm.procBezelColor !== cfg.procBezelColor) {
+            const b = this.scale(cfg.borderSize);
+            const procInsets = ProceduralBezelEngine.getInsets(cfg);
+            pm.w = w; pm.h = h;
+            pm.borderSize = cfg.borderSize; pm.interpRaw = cfg.interpolationMode;
+            pm.crtMode = cfg.crtMode; pm.crtPhosphor = cfg.crtPhosphor;
+            pm.crtBezel = cfg.crtBezel; pm.crtBezelSize = cfg.crtBezelSize;
+            pm.procBezelMode = cfg.procBezelMode; pm.procBezelSize = cfg.procBezelSize;
+            pm.procBezelAccentSync = cfg.procBezelAccentSync; pm.procBezelColor = cfg.procBezelColor;
+            pm.b = b;
+            pm.crtB = CrtOverlayEngine.getCrtBounds(cfg, procInsets);
+            pm.crtPal = CrtOverlayEngine.getPhosphor(cfg);
+            pm.interpMode = GdiUtils.resolveInterp(cfg.interpolationMode);
+            pm.procBezelAccent = this.#resolveProcBezelAccent();
+            pm.procW = Math.max(10, w - b * 2);
+            pm.procH = Math.max(10, h - b * 2);
+            pm.valid = true;
+        }
+        const b      = pm.b;
+        const crtB   = pm.crtB;
+        const crtPal = pm.crtPal;
 
         if (!cache || cache.Width !== w || cache.Height !== h) {
             this.#rebuildBackground();
@@ -4466,27 +4498,27 @@ class DiscSpinController {
 
         // 1. Hardware-accelerated background backdrop (GdiDrawBitmap / GdiAlphaBlend)
         if (!this.#backdrop.drawCache(gr, w, h)) {
-            gr.FillSolidRect(0, 0, w, h, crtPal ? crtPal.bg : (this.config.customBgColor >>> 0));
+            gr.FillSolidRect(0, 0, w, h, crtPal ? crtPal.bg : (cfg.customBgColor >>> 0));
         }
 
         // 2. Spinning disc or static album art (CRT monochrome tint is pre-baked into #discImg)
         if (renderBmp && renderBmp.Width > 0 && renderBmp.Height > 0) {
-            const hasGlow = this.config.showGlow && this.config.opGlow > 0 && !this.config.overlayAllOff && this.#backdrop.glowBmp;
+            const hasGlow = cfg.showGlow && cfg.opGlow > 0 && !cfg.overlayAllOff && this.#backdrop.glowBmp;
             if (hasGlow) {
                 this.#backdrop.drawGlow(gr, this.#geom.gx, this.#geom.gy);
             }
 
             try {
                 gr.SetSmoothingMode(2);
-                gr.SetInterpolationMode(GdiUtils.resolveInterp(this.config.interpolationMode));
+                gr.SetInterpolationMode(pm.interpMode);
 
-                if (this.config.useAlbumArtOnly) {
+                if (cfg.useAlbumArtOnly) {
                     gr.DrawImage(renderBmp, this.#geom.drawX, this.#geom.drawY, this.#geom.drawW, this.#geom.drawH, 0, 0, renderBmp.Width, renderBmp.Height);
                     if (crtPal) {
                         gr.FillSolidRect(this.#geom.drawX, this.#geom.drawY, this.#geom.drawW, this.#geom.drawH, GdiUtils.setAlpha(crtPal.bg, 90));
                     }
                 } else {
-                    gr.DrawImage(renderBmp, this.#geom.dx, this.#geom.dy, this.#geom.discSize, this.#geom.discSize, 0, 0, renderBmp.Width, renderBmp.Height, this.config.spinningEnabled ? this.#angle : 0, 255);
+                    gr.DrawImage(renderBmp, this.#geom.dx, this.#geom.dy, this.#geom.discSize, this.#geom.discSize, 0, 0, renderBmp.Width, renderBmp.Height, cfg.spinningEnabled ? this.#angle : 0, 255);
                 }
             } finally {
                 try { gr.SetInterpolationMode(0); } catch {}
@@ -4498,13 +4530,13 @@ class DiscSpinController {
         this.#backdrop.drawOverlay(gr, w, h);
 
         // 4. CRT curvature / scanlines / tube glass sheen
-        if (this.config.crtMode) {
-            this.#crtEngine.draw(gr, crtB.x, crtB.y, crtB.w, crtB.h, this.config);
+        if (cfg.crtMode) {
+            this.#crtEngine.draw(gr, crtB.x, crtB.y, crtB.w, crtB.h, cfg);
         }
 
         // 5. Procedural architectural bezel
-        if (this.config.procBezelMode > 0) {
-            this.#procBezel.draw(gr, b, b, Math.max(10, w - b * 2), Math.max(10, h - b * 2), this.config, this.#resolveProcBezelAccent());
+        if (cfg.procBezelMode > 0) {
+            this.#procBezel.draw(gr, b, b, pm.procW, pm.procH, cfg, pm.procBezelAccent);
         }
 
         // 6. Outer border & custom PNG bezel frame (drawn OVER bezels)

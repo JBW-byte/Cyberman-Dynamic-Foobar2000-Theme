@@ -2,7 +2,7 @@
 
 /*
  * ==============================================================================================
- * SMP 64bit Playlist Omni v2.6 (Production Hardened, Zero-Idle & CRT Retro Architecture)
+ * SMP 64bit Playlist Omni v2.7 (Production Hardened, Zero-Idle & CRT Retro Architecture)
  * Pre-Baked Rating Sprite Strips, High-Speed Virtualized Playlist Surface & CRT FX
  * Production Release for foobar2000 v2+ x64 (Spider Monkey Panel)
  * ==============================================================================================
@@ -18,7 +18,7 @@
 
 window.DefineScript('Playlist_Omni', {
     author: 'L.E.D.',
-    version: '2.6',
+    version: '2.7',
     features: { grab_focus: true, drag_n_drop: true }
 });
 
@@ -4150,8 +4150,8 @@ class PlaybackManager {
     flashState = true;
     cachedTime = '';
     isPaused = false;
-    #flashTimer = null;
-    #clockTimer = null;
+    #playbackTimer = null;
+    #clockTickToggle = false;
     #wasHidden = false;
     #lastSettings = null;
     #lastFlashCb = null;
@@ -4199,11 +4199,17 @@ class PlaybackManager {
     }
 
     refreshTime(disableTimer) {
-        if (!fb.IsPlaying || disableTimer) { this.cachedTime = ''; return; }
-        const s = fb.PlaybackLength - fb.PlaybackTime;
-        if (s < 0) { this.cachedTime = ''; return; }
-        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
-        this.cachedTime = `-${h > 0 ? `${h}:` : ''}${m < 10 && h > 0 ? '0' : ''}${m}:${sec < 10 ? '0' : ''}${sec}`;
+        let next = '';
+        if (fb.IsPlaying && !disableTimer) {
+            const s = fb.PlaybackLength - fb.PlaybackTime;
+            if (s >= 0) {
+                const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+                next = `-${h > 0 ? `${h}:` : ''}${m < 10 && h > 0 ? '0' : ''}${m}:${sec < 10 ? '0' : ''}${sec}`;
+            }
+        }
+        const changed = (next !== this.cachedTime);
+        this.cachedTime = next;
+        return changed;
     }
 
     startTimers(settings, onFlashTick, onClockTick) {
@@ -4226,38 +4232,30 @@ class PlaybackManager {
             return;
         }
         this.#wasHidden = false;
+        this.#clockTickToggle = false;
 
-        if (needFlash) {
-            this.#flashTimer = window.SetInterval(() => {
-                if (!fb.IsPlaying || this.isPaused) {
-                    this.stopTimers(false);
-                    return;
-                }
-                if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
-                    this.#wasHidden = true;
-                    this.stopTimers(false);
-                    return;
-                }
+        const intervalMs = needFlash ? 500 : 1000;
+        this.#playbackTimer = window.SetInterval(() => {
+            if (!fb.IsPlaying || this.isPaused) {
+                this.stopTimers(false);
+                return;
+            }
+            if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
+                this.#wasHidden = true;
+                this.stopTimers(false);
+                return;
+            }
+            if (needFlash) {
                 this.flashState = !this.flashState;
+                if (needClock) {
+                    this.#clockTickToggle = !this.#clockTickToggle;
+                    if (!this.#clockTickToggle) this.refreshTime(settings.disableTimer);
+                }
                 if (onFlashTick) onFlashTick();
-            }, 500);
-        }
-
-        if (needClock) {
-            this.#clockTimer = window.SetInterval(() => {
-                if (!fb.IsPlaying || this.isPaused) {
-                    this.stopTimers(false);
-                    return;
-                }
-                if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
-                    this.#wasHidden = true;
-                    this.stopTimers(false);
-                    return;
-                }
-                this.refreshTime(settings.disableTimer);
+            } else if (needClock && this.refreshTime(settings.disableTimer)) {
                 if (onClockTick) onClockTick();
-            }, 1000);
-        }
+            }
+        }, intervalMs);
     }
 
     resumeIfNeeded() {
@@ -4268,15 +4266,15 @@ class PlaybackManager {
     }
 
     markHidden() {
-        if (this.#flashTimer || this.#clockTimer) {
+        if (this.#playbackTimer) {
             this.#wasHidden = true;
             this.stopTimers(false);
         }
     }
 
     stopTimers(clearTime = true) {
-        if (this.#flashTimer) { window.ClearInterval(this.#flashTimer); this.#flashTimer = null; }
-        if (this.#clockTimer) { window.ClearInterval(this.#clockTimer); this.#clockTimer = null; }
+        if (this.#playbackTimer) { window.ClearInterval(this.#playbackTimer); this.#playbackTimer = null; }
+        this.#clockTickToggle = false;
         this.flashState = true;
         if (clearTime || !fb.IsPlaying) {
             this.cachedTime = '';

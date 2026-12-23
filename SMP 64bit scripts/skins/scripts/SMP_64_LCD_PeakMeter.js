@@ -1,7 +1,7 @@
 'use strict';
 
 		      // -============ AUTHOR L.E.D. ===========- \\
-		     // -======= SMP 64bit Peakmeter V3.5 ======- \\
+		     // -======= SMP 64bit Peakmeter V3.6 ======- \\
 		    // -===== Peakmeter + Spectrum Analyzer ======- \\
  
     // ===================*** Foobar2000 64bit ***================== \\
@@ -18,7 +18,7 @@
 
 window.DefineScript('SMP 64bit LCD Peak Meter VFX', { 
     author: 'L.E.D.', 
-    version: '3.5', 
+    version: '3.6', 
     features: { grab_focus: true } 
 });
 
@@ -32,7 +32,7 @@ const HAS_AUDIO_CHUNK = typeof fb.GetAudioChunk === 'function';
 // ============================================================================================
 class MeterConstants {
     static SCRIPT_NAME = 'LCD Peak Meter VFX';
-    static VERSION     = '3.4';
+    static VERSION     = '3.6';
 
     static LIFECYCLE = { BOOT: 0, INIT: 1, LIVE: 2, SHUTDOWN: 3 };
 
@@ -3719,12 +3719,19 @@ class EffectLayerCache {
     #overlayFailedKey = '';
     overlayBitmap = null;
     #overlayRawBmp = null;
+    #ovValid = false;
+    #ovW = -1; #ovH = -1; #ovTheme = '';
+    #ovX = -1; #ovY = -1; #ovAW = -1; #ovAH = -1;
+    #ovVert = false; #ovPh = -1; #ovSc = -1; #ovRf = -1;
     bezelKey = '';
     #bezelFailedKey = '';
     bezelBitmap = null;
     #bezelRawBmp = null;
+    #bzValid = false;
+    #bzW = -1; #bzH = -1; #bzVer = -1;
 
     #disposeOverlay() {
+        this.#ovValid = false;
         if (this.#overlayRawBmp) {
             try { this.#overlayRawBmp.Dispose(); } catch {}
             this.#overlayRawBmp = null;
@@ -3736,6 +3743,7 @@ class EffectLayerCache {
     }
 
     #disposeBezel() {
+        this.#bzValid = false;
         if (this.#bezelRawBmp) {
             try { this.#bezelRawBmp.Dispose(); } catch {}
             this.#bezelRawBmp = null;
@@ -3760,7 +3768,19 @@ class EffectLayerCache {
             return null;
         }
 
-        const key = `${width}|${height}|${themeName}|${activeArea.x}|${activeArea.y}|${activeArea.w}|${activeArea.h}|${vertical}|${showPhosphor ? phosphorOpacity : -1}|${showScanlines ? scanlineOpacity : -1}|${showReflection ? reflectionOpacity : -1}`;
+        const ovPh = showPhosphor ? phosphorOpacity : -1;
+        const ovSc = showScanlines ? scanlineOpacity : -1;
+        const ovRf = showReflection ? reflectionOpacity : -1;
+        if (this.#ovValid && this.overlayBitmap &&
+            this.#ovW === width && this.#ovH === height && this.#ovTheme === themeName &&
+            this.#ovX === activeArea.x && this.#ovY === activeArea.y &&
+            this.#ovAW === activeArea.w && this.#ovAH === activeArea.h &&
+            this.#ovVert === vertical && this.#ovPh === ovPh &&
+            this.#ovSc === ovSc && this.#ovRf === ovRf) {
+            return this.overlayBitmap;
+        }
+
+        const key = `${width}|${height}|${themeName}|${activeArea.x}|${activeArea.y}|${activeArea.w}|${activeArea.h}|${vertical}|${ovPh}|${ovSc}|${ovRf}`;
 
         if (key === this.overlayKey && this.overlayBitmap) return this.overlayBitmap;
         if (key === this.#overlayFailedKey) return null;
@@ -3796,6 +3816,14 @@ class EffectLayerCache {
             this.overlayBitmap = bmp;
             this.overlayKey = key;
             this.#overlayFailedKey = '';
+            this.#ovW = width; this.#ovH = height; this.#ovTheme = themeName;
+            this.#ovX = activeArea.x; this.#ovY = activeArea.y;
+            this.#ovAW = activeArea.w; this.#ovAH = activeArea.h;
+            this.#ovVert = vertical;
+            this.#ovPh = showPhosphor ? phosphorOpacity : -1;
+            this.#ovSc = showScanlines ? scanlineOpacity : -1;
+            this.#ovRf = showReflection ? reflectionOpacity : -1;
+            this.#ovValid = true;
             bmp = null;
             if (typeof this.overlayBitmap.CreateRawBitmap === 'function') {
                 try { this.#overlayRawBmp = this.overlayBitmap.CreateRawBitmap(); } catch { this.#overlayRawBmp = null; }
@@ -3827,6 +3855,11 @@ class EffectLayerCache {
             }
             this.#bezelFailedKey = '';
             return null;
+        }
+
+        if (this.#bzValid && this.bezelBitmap &&
+            this.#bzW === width && this.#bzH === height && this.#bzVer === bezelVersion) {
+            return this.bezelBitmap;
         }
 
         const key = `${width}|${height}|${bezelVersion}`;
@@ -3861,6 +3894,8 @@ class EffectLayerCache {
             this.bezelBitmap = bmp;
             this.bezelKey = key;
             this.#bezelFailedKey = '';
+            this.#bzW = width; this.#bzH = height; this.#bzVer = bezelVersion;
+            this.#bzValid = true;
             bmp = null;
             if (typeof this.bezelBitmap.CreateRawBitmap === 'function') {
                 try { this.#bezelRawBmp = this.bezelBitmap.CreateRawBitmap(); } catch { this.#bezelRawBmp = null; }
@@ -3899,10 +3934,29 @@ class MeterBackgroundCache {
     #failedKey = '';
     #bitmap = null;
     #rawBmp = null;
+    #sValid = false;
+    #sW = -1; #sH = -1; #sLayout = ''; #sSegs = -1; #sExtra = -1;
+    #sTheme = ''; #sBg = -1; #sInact = -1; #sOff = -1;
+    #sFlat = false; #sGrad = -1; #sMk = false; #sDb = -1;
+    #sPL = -1; #sPR = -1; #sPT = -1; #sPB = -1;
+    #sFt = -1; #sSW = -1; #sLW = -1;
     lastHit = false;
 
     get(width, height, geometry, theme, layout, flatMode, flatGradient, offOpacity, showMarkers, scaleRenderer, labelRenderer, minDb) {
-        const key = `${width}|${height}|${layout}|${geometry.segmentCount}|${geometry.extraSegments || 0}|${theme.name}|${offOpacity}|${flatMode ? 1 : 0}|${flatGradient}|${showMarkers ? 1 : 0}|${minDb}|${geometry.pL}|${geometry.pR}|${geometry.pT}|${geometry.pB}|${geometry.footer}|${geometry.scaleWidth}|${geometry.labelWidth}`;
+        const extra = geometry.extraSegments || 0;
+        if (this.#sValid && this.#bitmap &&
+            this.#sW === width && this.#sH === height && this.#sLayout === layout &&
+            this.#sSegs === geometry.segmentCount && this.#sExtra === extra &&
+            this.#sTheme === theme.name && this.#sBg === theme.background && this.#sInact === theme.inactive &&
+            this.#sOff === offOpacity && this.#sFlat === Boolean(flatMode) && this.#sGrad === flatGradient &&
+            this.#sMk === Boolean(showMarkers) && this.#sDb === minDb &&
+            this.#sPL === geometry.pL && this.#sPR === geometry.pR && this.#sPT === geometry.pT && this.#sPB === geometry.pB &&
+            this.#sFt === geometry.footer && this.#sSW === geometry.scaleWidth && this.#sLW === geometry.labelWidth) {
+            this.lastHit = true;
+            return this.#bitmap;
+        }
+
+        const key = `${width}|${height}|${layout}|${geometry.segmentCount}|${extra}|${theme.name}|${offOpacity}|${flatMode ? 1 : 0}|${flatGradient}|${showMarkers ? 1 : 0}|${minDb}|${geometry.pL}|${geometry.pR}|${geometry.pT}|${geometry.pB}|${geometry.footer}|${geometry.scaleWidth}|${geometry.labelWidth}`;
 
         if (key === this.#key && this.#bitmap) {
             this.lastHit = true;
@@ -3954,6 +4008,14 @@ class MeterBackgroundCache {
 
         if (!failed && bmp) {
             this.#dispose();
+            this.#sW = width; this.#sH = height; this.#sLayout = layout;
+            this.#sSegs = geometry.segmentCount; this.#sExtra = geometry.extraSegments || 0;
+            this.#sTheme = theme.name; this.#sBg = theme.background; this.#sInact = theme.inactive;
+            this.#sOff = offOpacity; this.#sFlat = Boolean(flatMode); this.#sGrad = flatGradient;
+            this.#sMk = Boolean(showMarkers); this.#sDb = minDb;
+            this.#sPL = geometry.pL; this.#sPR = geometry.pR; this.#sPT = geometry.pT; this.#sPB = geometry.pB;
+            this.#sFt = geometry.footer; this.#sSW = geometry.scaleWidth; this.#sLW = geometry.labelWidth;
+            this.#sValid = true;
             this.#bitmap = bmp;
             this.#key = key;
             this.#failedKey = '';
@@ -3985,9 +4047,10 @@ class MeterBackgroundCache {
         }
     }
 
-    invalidate() { this.#dispose(); this.#key = ''; this.#failedKey = ''; this.lastHit = false; }
+    invalidate() { this.#dispose(); this.#key = ''; this.#failedKey = ''; this.#sValid = false; this.lastHit = false; }
 
     #dispose() {
+        this.#sValid = false;
         if (this.#rawBmp) {
             try { this.#rawBmp.Dispose(); } catch {}
             this.#rawBmp = null;
@@ -4007,11 +4070,24 @@ class SpectrumBackgroundCache {
     #failedKey = '';
     #bitmap = null;
     #rawBmp = null;
+    #sValid = false;
+    #sW = -1; #sH = -1; #sVert = false; #sBars = -1;
+    #sTheme = ''; #sBg = -1; #sInact = -1; #sOff = -1;
+    #sFlat = false; #sSegs = -1;
+    #sPL = -1; #sPR = -1; #sPT = -1; #sPB = -1;
 
     get(width, height, geometry, theme, offOpacity, flatMode, segmentCount) {
         const firstBar = geometry.bars[0];
         const span = firstBar ? (geometry.vertical ? firstBar.h : firstBar.w) : (geometry.vertical ? height : width);
         const effSegs = flatMode ? segmentCount : getEffectiveSpectrumSegments(span, segmentCount);
+        if (this.#sValid && this.#bitmap &&
+            this.#sW === width && this.#sH === height &&
+            this.#sVert === Boolean(geometry.vertical) && this.#sBars === geometry.bars.length &&
+            this.#sTheme === theme.name && this.#sBg === theme.background && this.#sInact === theme.inactive &&
+            this.#sOff === offOpacity && this.#sFlat === Boolean(flatMode) && this.#sSegs === effSegs &&
+            this.#sPL === geometry.pL && this.#sPR === geometry.pR && this.#sPT === geometry.pT && this.#sPB === geometry.pB) {
+            return this.#bitmap;
+        }
         const key = `${width}|${height}|${geometry.vertical ? 'V' : 'H'}|${geometry.bars.length}|${theme.name}|${offOpacity}|${flatMode ? 1 : 0}|${effSegs}|${geometry.pL}|${geometry.pR}|${geometry.pT}|${geometry.pB}`;
         if (key === this.#key && this.#bitmap) return this.#bitmap;
 
@@ -4068,6 +4144,12 @@ class SpectrumBackgroundCache {
 
         if (!failed && bmp) {
             this.dispose();
+            this.#sW = width; this.#sH = height;
+            this.#sVert = Boolean(geometry.vertical); this.#sBars = geometry.bars.length;
+            this.#sTheme = theme.name; this.#sBg = theme.background; this.#sInact = theme.inactive;
+            this.#sOff = offOpacity; this.#sFlat = Boolean(flatMode); this.#sSegs = effSegs;
+            this.#sPL = geometry.pL; this.#sPR = geometry.pR; this.#sPT = geometry.pT; this.#sPB = geometry.pB;
+            this.#sValid = true;
             this.#bitmap = bmp;
             this.#key = key;
             this.#failedKey = '';
@@ -4102,6 +4184,7 @@ class SpectrumBackgroundCache {
     invalidate() { this.dispose(); }
 
     dispose() {
+        this.#sValid = false;
         if (this.#rawBmp) {
             try { this.#rawBmp.Dispose(); } catch {}
             this.#rawBmp = null;
@@ -5753,6 +5836,11 @@ class LCDPeakMeter {
 
     #effectiveThemeKey = '';
     #effectiveTheme = null;
+    #effBase = null;
+    #effPhosphor = -1;
+    #effBg = -1;
+    #effText = -1;
+    #lastTickNow = Date.now();
     
     #activeArea = { x: 0, y: 0, w: 0, h: 0 };
     isFocused = false;
@@ -5914,10 +6002,20 @@ class LCDPeakMeter {
         const crtPal = CrtOverlayEngine.getPhosphor(props);
         if (!crtPal) return baseTheme;
 
+        if (this.#effectiveTheme && this.#effectiveThemeKey &&
+            this.#effBase === baseTheme && this.#effPhosphor === props.crtPhosphor &&
+            this.#effBg === crtPal.bg && this.#effText === crtPal.text) {
+            return this.#effectiveTheme;
+        }
+
         const key = `${baseTheme.name}|${props.crtPhosphor}|${crtPal.bg}|${crtPal.text}`;
         if (this.#effectiveThemeKey === key && this.#effectiveTheme) return this.#effectiveTheme;
 
         this.#effectiveThemeKey = key;
+        this.#effBase = baseTheme;
+        this.#effPhosphor = props.crtPhosphor;
+        this.#effBg = crtPal.bg;
+        this.#effText = crtPal.text;
         this.#effectiveTheme = {
             name:       `${baseTheme.name}|CRT${props.crtPhosphor}`,
             background: crtPal.bg,
@@ -6081,6 +6179,7 @@ class LCDPeakMeter {
         const p = this.properties.values;
         const isPlaying = HAS_AUDIO_CHUNK && fb.IsPlaying && !fb.IsPaused;
         const now = Date.now();
+        this.#lastTickNow = now;
         const isDecayed = this.audio.isSilent &&
             this.left.value <= 0.001 && this.right.value <= 0.001 &&
             this.left.peak <= 0.001 && this.right.peak <= 0.001 &&
@@ -6156,6 +6255,7 @@ class LCDPeakMeter {
     spectrumTick() {
         const p = this.properties.values;
         const now = Date.now();
+        this.#lastTickNow = now;
         const isPlaying = HAS_AUDIO_CHUNK && fb.IsPlaying && !fb.IsPaused;
 
         if (!isPlaying && !this.spectrumAnalyzer.isDirty && !this.spectrumAnalyzer.hasEnergy()) {
@@ -6399,7 +6499,7 @@ class LCDPeakMeter {
                 }
             }
 
-            this.drawClipIndicator(gr, geometry, theme, Date.now());
+            this.drawClipIndicator(gr, geometry, theme, this.#lastTickNow || Date.now());
         }
 
         const crtScanActive = Boolean(props.crtMode && props.crtScanlines !== false);
