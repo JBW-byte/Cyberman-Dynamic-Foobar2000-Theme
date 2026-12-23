@@ -1,7 +1,7 @@
 'use strict';
 
 		  // ======= AUTHOR L.E.D. (AI-assisted) ========\\
-		 // ========  SMP 64bit Volume Knob V5.7  ========\\
+		 // ========  SMP 64bit Volume Knob V5.8  ========\\
 		// ======= Custom Theme Creator + JSON I/O ========\\
 
  // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('Volume Knob', { 
     author: 'L.E.D.', 
-    version: '5.7',
+    version: '5.8',
     features: { grab_focus: true } 
 });
 
@@ -4378,13 +4378,21 @@ class VolumeKnobController {
         this.repaintLcdBtn();
     }
 
+    #cachedLcdThemeName = '';
+    #cachedLcdThemeColor = VolumeConstants.LCD_THEMES[8].color;
+
     drawLcdSyncButton(gr) {
         if (!this.properties.values.showLcdSyncBtn) return;
         const r = this.getLcdBtnRect();
         const syncOn = this.properties.values.syncLcdTheme;
         const curName = this.properties.values.currentLcdTheme;
-        const activeTheme = VolumeConstants.LCD_THEMES.find(t => t.name.toLowerCase() === curName.toLowerCase()) || VolumeConstants.LCD_THEMES[8];
-        const ledCol = activeTheme.color;
+        if (curName !== this.#cachedLcdThemeName) {
+            this.#cachedLcdThemeName = curName;
+            const lc = String(curName || '').toLowerCase();
+            const activeTheme = VolumeConstants.LCD_THEMES.find(t => t.name.toLowerCase() === lc) || VolumeConstants.LCD_THEMES[8];
+            this.#cachedLcdThemeColor = activeTheme.color;
+        }
+        const ledCol = this.#cachedLcdThemeColor;
 
         this.#drawSyncBox(gr, r, this.isLcdBtnHovered);
 
