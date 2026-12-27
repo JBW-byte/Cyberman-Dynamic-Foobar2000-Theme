@@ -78,7 +78,7 @@ Performance improvements. Procedural Bezels, CRT ModeMask. extra artwork not nee
 
 
 <details>
-<summary><strong>VolumeKnob</strong> — Updated 23 Dec 2026 v5.8</summary>
+<summary><strong>VolumeKnob</strong> — Updated 27 Dec 2026 v5.9</summary>
 
 ### Update Overview
 Fixed lit marks. Custom Themes and json save, Major update to themes. Added theme changer/sync button for lcd timerpro and peakmeter, also functions as a play indicator.
