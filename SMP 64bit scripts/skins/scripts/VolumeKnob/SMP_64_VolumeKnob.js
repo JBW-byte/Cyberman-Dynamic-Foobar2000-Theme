@@ -1,7 +1,7 @@
 'use strict';
 
 		  // ======= AUTHOR L.E.D. (AI-assisted) ========\\
-		 // ========  SMP 64bit Volume Knob V5.8  ========\\
+		 // ========  SMP 64bit Volume Knob V5.9  ========\\
 		// ======= Custom Theme Creator + JSON I/O ========\\
 
  // ===================*** Foobar2000 64bit ***================== \\
@@ -17,7 +17,7 @@
 
 window.DefineScript('Volume Knob', { 
     author: 'L.E.D.', 
-    version: '5.8',
+    version: '5.9',
     features: { grab_focus: true } 
 });
 
@@ -1014,7 +1014,10 @@ class DialPresets {
 
         let markers;
         if (mode === D.STUDIO) markers = [M.ARROW, M.VSHORT];
-        else if (mode === D.KNURLED || (mode === D.CONCENTRIC && (light === L.ANISO_BEVEL || light === L.STUDIO_ANISO))) {
+        else if (mode === D.KNURLED) markers = [M.SHORT, M.ARROW, M.CIRCLE, M.LED_DOT];
+        else if (mode === D.SOLID) {
+            markers = [M.LINE, M.CIRCLE, M.ARROW, M.SHORT, M.BEVEL_WEDGE, M.BEVEL_SLOT, M.FULL_LINE, M.LED_DOT, M.GROOVE];
+        } else if (mode === D.CONCENTRIC && (light === L.ANISO_BEVEL || light === L.STUDIO_ANISO)) {
             markers = [M.SHORT, M.ARROW, M.CIRCLE, M.LED_DOT, M.GLOW_LINE];
         } else {
             markers = [M.LINE, M.CIRCLE, M.ARROW, M.SHORT, M.BEVEL_WEDGE, M.BEVEL_SLOT, M.FULL_LINE, M.LED_DOT, M.GLOW_LINE, M.GROOVE];
@@ -1503,7 +1506,7 @@ class DialRenderer {
         return null;
     }
 
-    draw(gr, x, y, size, dialMode, customImgPath, theme, assetManager, bgRenderer, rotationAngleDeg = 0, spinImage = true, lightStyle = 0, lightAngleDeg = 315, lightStrength = 100, showHighlight = true) {
+    draw(gr, x, y, size, dialMode, customImgPath, theme, assetManager, bgRenderer, rotationAngleDeg = 0, spinImage = true, lightStyle = 0, lightAngleDeg = 315, lightStrength = 100, showHighlight = true, isOffscreen = false) {
         size = Math.round(size);
         if (size <= 0) return;
 
@@ -1514,12 +1517,12 @@ class DialRenderer {
         }
 
         const drawAngle = spinImage ? rotationAngleDeg : 0;
-        const strMul = Math.max(0, lightStrength / 100);
-        const needLight = Boolean(showHighlight && strMul > 0.01);
-        const key = `${size}|${dialMode}|${theme.inner}|${customImgPath}|${lightStyle}|${lightAngleDeg}|${lightStrength}|${showHighlight ? 1 : 0}`;
+        const strMul = showHighlight ? Math.max(0, lightStrength / 100) : 0;
+        const needLight = strMul > 0.01;
+        const key = `${size}|${dialMode}|${theme.inner}|${customImgPath}|${lightStyle}|${lightAngleDeg}|${strMul.toFixed(2)}`;
 
         if (this.#bmpBase && this.#key === key) {
-            this.#blitDial(gr, x, y, size, drawAngle, needLight);
+            this.#blitDial(gr, x, y, size, drawAngle, needLight, isOffscreen);
             return;
         }
         if (this.#failedKey === key) {
@@ -1577,7 +1580,7 @@ class DialRenderer {
                 const subSteps = 7;
 
                 for (let f = 0; f < fluteCount; f++) {
-                    const baseA = f * fluteAngle;
+                    const baseA = (f + 0.5) * fluteAngle;
                     const isOdd = (f % 2 === 1);
 
                     for (let s = 0; s < subSteps; s++) {
@@ -1600,8 +1603,11 @@ class DialRenderer {
                             if (shadowA > 0) gBase.DrawLine(x1, y1, x2, y2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), shadowA));
                         }
                     }
-                    const divA = baseA + fluteAngle * 0.5;
-                    gBase.DrawLine(cx + Math.sin(divA) * rCollarInner, cy - Math.cos(divA) * rCollarInner, cx + Math.sin(divA) * R, cy - Math.cos(divA) * R, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 140));
+                }
+                for (let f = 0; f < fluteCount; f++) {
+                    const divA = (f + 1) * fluteAngle;
+                    const sd = Math.sin(divA), cd = Math.cos(divA);
+                    gBase.DrawLine(cx + sd * rCollarInner, cy - cd * rCollarInner, cx + sd * R, cy - cd * R, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), 140));
                 }
 
                 const trenchW = Math.max(2, Math.round(size * 0.016));
@@ -1836,6 +1842,8 @@ class DialRenderer {
                 };
 
                 const renderAnisoCones = (maxRadius = R) => {
+                    const rayR = Math.max(3, maxRadius - 1.5);
+                    const rStart = Math.max(2, maxRadius * 0.08);
                     const rayCount = Math.max(180, Math.round(Math.PI * maxRadius * 2));
                     const stepAngle = (Math.PI * 2) / rayCount;
                     for (let i = 0; i < rayCount; i++) {
@@ -1845,12 +1853,13 @@ class DialRenderer {
                         const cone2 = (Math.abs(Math.cos(diff)) ** 5);
                         const a1 = GdiUtils.clamp(Math.round(cone1 * 32 * strMul * (0.9 + rnd() * 0.2)), 0, 255);
                         const a2 = GdiUtils.clamp(Math.round(cone2 * 18 * strMul * (0.9 + rnd() * 0.2)), 0, 255);
-                        const ex = cx + Math.sin(angle) * maxRadius;
-                        const ey = cy - Math.cos(angle) * maxRadius;
-                        if (a1 > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a1));
-                        if (a2 > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a2));
+                        const sa = Math.sin(angle), ca = Math.cos(angle);
+                        const sx = cx + sa * rStart, sy = cy - ca * rStart;
+                        const ex = cx + sa * rayR,   ey = cy - ca * rayR;
+                        if (a1 > 0) gLight.DrawLine(sx, sy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a1));
+                        if (a2 > 0) gLight.DrawLine(sx, sy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a2));
                     }
-                    gLight.FillEllipse(cx - 1, cy - 1, 2, 2, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
+                    gLight.FillEllipse(cx - rStart, cy - rStart, rStart * 2, rStart * 2, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(32 * strMul), 0, 255)));
                     gLight.DrawEllipse(cx - maxRadius + 1, cy - maxRadius + 1, (maxRadius - 1) * 2, (maxRadius - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(38 * strMul), 0, 255)));
                 };
 
@@ -1859,13 +1868,14 @@ class DialRenderer {
                     const steps = Math.max(180, Math.round(Math.PI * size));
                     const stepA = (Math.PI * 2) / steps;
                     const rCollar = R * 0.618;
+                    const rayR = Math.max(3, R - 1);
 
                     for (let i = 0; i < steps; i++) {
                         const a = i * stepA;
                         const dotKey = Math.cos(a - lightRad);
                         const dotFill = Math.cos(a - fillRad);
-                        const ex = cx + Math.sin(a) * R,        ey = cy - Math.cos(a) * R;
-                        const sx = cx + Math.sin(a) * rCollar,  sy = cy - Math.cos(a) * rCollar;
+                        const ex = cx + Math.sin(a) * rayR,    ey = cy - Math.cos(a) * rayR;
+                        const sx = cx + Math.sin(a) * rCollar, sy = cy - Math.cos(a) * rCollar;
 
                         if (dotKey > 0) {
                             const intKey = (dotKey ** 2.5) * 70 * strMul;
@@ -1884,12 +1894,13 @@ class DialRenderer {
                     const steps = Math.max(180, Math.round(Math.PI * size));
                     const stepA = (Math.PI * 2) / steps;
                     const rBevelInner = R * 0.98;
+                    const rayR = Math.max(3, R - 0.5);
                     for (let i = 0; i < steps; i++) {
                         const a = i * stepA;
                         const dot = Math.cos(a - lightRad);
                         if (dot > 0) {
                             const intense = (dot ** 3.2) * 110 * strMul;
-                            const ex = cx + Math.sin(a) * R,          ey = cy - Math.cos(a) * R;
+                            const ex = cx + Math.sin(a) * rayR,        ey = cy - Math.cos(a) * rayR;
                             const sx = cx + Math.sin(a) * rBevelInner, sy = cy - Math.cos(a) * rBevelInner;
                             gLight.DrawLine(sx, sy, ex, ey, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(intense), 0, 255)));
                         }
@@ -1898,54 +1909,86 @@ class DialRenderer {
                 };
 
                 const renderContourDome = () => {
-                    const stepGlow = Math.max(0.6, R / 160);
-                    for (let r = stepGlow; r <= R; r += stepGlow) {
-                        const t = 1 - (r / R);
-                        const alpha = GdiUtils.clamp(Math.round((t ** 1.6) * 175 * strMul), 0, 255);
-                        if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alpha));
+                    const dSz = 128;
+                    const alpha = GdiUtils.clamp(Math.round(145 * strMul), 0, 255);
+                    if (alpha > 0) {
+                        let dome = null, dg = null;
+                        try {
+                            dome = gdi.CreateImage(dSz, dSz);
+                            if (dome && dome.Width > 0 && typeof dome.StackBlur === 'function') {
+                                dg = dome.GetGraphics();
+                                if (dg) {
+                                    dg.SetSmoothingMode(2);
+                                    try {
+                                        for (let i = 1; i <= 4; i++) {
+                                            const r = (dSz * 0.34) * (i / 4);
+                                            const a = Math.round((1 - (i - 1) / 4) * 60);
+                                            dg.FillEllipse(dSz / 2 - r, dSz / 2 - r, r * 2, r * 2, GdiUtils.RGBA(255, 255, 255, a));
+                                        }
+                                    } finally {
+                                        try { dg.SetSmoothingMode(0); } catch {}
+                                    }
+                                    dome.ReleaseGraphics(dg); dg = null;
+                                    dome.StackBlur(16);
+                                    gLight.SetInterpolationMode(2);
+                                    try {
+                                        gLight.DrawImage(dome, 0, 0, size, size, 0, 0, dSz, dSz, 0, alpha);
+                                    } finally {
+                                        try { gLight.SetInterpolationMode(0); } catch {}
+                                    }
+                                    gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(45 * strMul), 0, 255)));
+                                    return;
+                                }
+                            }
+                        } catch {}
+                        finally {
+                            if (dg && dome) { try { dome.ReleaseGraphics(dg); } catch {} }
+                            if (dome?.Dispose) { try { dome.Dispose(); } catch {} }
                         }
                     }
 
-                    const rFalloffStart = R * 0.65;
-                    const stepFalloff = Math.max(0.6, (R - rFalloffStart) / 80);
-                    for (let r = rFalloffStart; r <= R; r += stepFalloff) {
-                        const t = (r - rFalloffStart) / (R - rFalloffStart);
-                        const alpha = GdiUtils.clamp(Math.round((t ** 1.4) * 80 * strMul), 0, 255);
-                        if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alpha));
-                        }
+                    const maxR = Math.max(3, R - 1.5);
+                    const stepGlow = Math.max(0.6, maxR / 160);
+                    for (let r = stepGlow; r <= maxR; r += stepGlow) {
+                        const t = 1 - (r / maxR);
+                        const a = GdiUtils.clamp(Math.round((t ** 1.6) * 175 * strMul), 0, 255);
+                        if (a > 0) gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), a));
+                    }
+                    const rFalloffStart = maxR * 0.65;
+                    const stepFalloff = Math.max(0.6, (maxR - rFalloffStart) / 80);
+                    for (let r = rFalloffStart; r <= maxR; r += stepFalloff) {
+                        const t = (r - rFalloffStart) / (maxR - rFalloffStart);
+                        const a = GdiUtils.clamp(Math.round((t ** 1.4) * 80 * strMul), 0, 255);
+                        if (a > 0) gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), a));
                     }
                     gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(45 * strMul), 0, 255)));
                 };
 
                 const renderConcaveBowl = () => {
-                    const rShadowEnd = R * 0.82;
+                    const maxR = Math.max(3, R - 1.5);
+                    const rShadowEnd = maxR * 0.82;
                     const stepShadow = Math.max(0.6, rShadowEnd / 140);
                     for (let r = stepShadow; r <= rShadowEnd; r += stepShadow) {
                         const t = 1 - (r / rShadowEnd);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.5) * 150 * strMul), 0, 255);
-                        if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alpha));
-                        }
+                        if (alpha > 0) gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), alpha));
                     }
 
-                    const rGlintStart = R * 0.45;
-                    const stepGlint = Math.max(0.6, (R - rGlintStart) / 100);
-                    for (let r = rGlintStart; r <= R; r += stepGlint) {
-                        const t = (r - rGlintStart) / (R - rGlintStart);
+                    const rGlintStart = maxR * 0.45;
+                    const stepGlint = Math.max(0.6, (maxR - rGlintStart) / 100);
+                    for (let r = rGlintStart; r <= maxR; r += stepGlint) {
+                        const t = (r - rGlintStart) / (maxR - rGlintStart);
                         const alpha = GdiUtils.clamp(Math.round((t ** 1.8) * 80 * strMul), 0, 255);
-                        if (alpha > 0) {
-                            gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alpha));
-                        }
+                        if (alpha > 0) gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), alpha));
                     }
                     gLight.DrawEllipse(cx - R + 1, cy - R + 1, (R - 1) * 2, (R - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(75 * strMul), 0, 255)));
                 };
-                
+
                 const renderSpunMetal = (maxRadius = R) => {
+                    const rayR = Math.max(3, maxRadius - 1.5);
                     const hubR = Math.max(3, Math.round(maxRadius * 0.08));
                     const grooveStep = Math.max(3, Math.round(size * 0.010));
-                    const maxRFloor = Math.floor(maxRadius);
+                    const maxRFloor = Math.floor(rayR);
                     for (let r = maxRFloor; r >= hubR + grooveStep; r -= grooveStep) {
                         gLight.DrawEllipse(cx - r, cy - r, r * 2, r * 2, 1, GdiUtils.setAlpha(GdiUtils.RGB(0, 0, 0), GdiUtils.clamp(Math.round(18 * strMul), 0, 255)));
                         if (r > hubR + 1) {
@@ -1955,6 +1998,7 @@ class DialRenderer {
 
                     const rayCount = Math.max(180, Math.round((Math.PI * maxRadius * 2) / 1.1));
                     const stepAngle = (Math.PI * 2) / rayCount;
+                    const rMin = Math.max(2, maxRadius * 0.08);
 
                     let seedS = 4321;
                     const rndS = () => { seedS = (seedS * 16807) % 2147483647; return (seedS - 1) / 2147483646; };
@@ -1967,15 +2011,10 @@ class DialRenderer {
 
                         if (highlight < 0.02 && shadow < 0.02) continue;
 
-                        let rStart;
-                        if (i % 8 === 0)      rStart = 0;
-                        else if (i % 2 === 0) rStart = maxRadius * 0.09;
-                        else                  rStart = 0;
-
-                        const ex = cx + Math.sin(angle) * maxRadius;
-                        const ey = cy - Math.cos(angle) * maxRadius;
-                        const sx = cx + Math.sin(angle) * rStart;
-                        const sy = cy - Math.cos(angle) * rStart;
+                        const rStart = (i % 8 !== 0 && i % 2 === 0) ? maxRadius * 0.09 : rMin;
+                        const sa = Math.sin(angle), ca = Math.cos(angle);
+                        const ex = cx + sa * rayR,   ey = cy - ca * rayR;
+                        const sx = cx + sa * rStart, sy = cy - ca * rStart;
 
                         const grain = 0.98 + rndS() * 0.24;
                         const alphaH = GdiUtils.clamp(Math.round(highlight * 26 * grain * strMul), 0, 255);
@@ -1991,6 +2030,8 @@ class DialRenderer {
                     }
                     gLight.DrawEllipse(cx - maxRadius + 1, cy - maxRadius + 1, (maxRadius - 1) * 2, (maxRadius - 1) * 2, 1.5, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(38 * strMul), 0, 255)));
                 };
+                
+                
 
                 if (isAuto) {
                     if (dialMode === VolumeConstants.DIAL_MODE.SOLID || dialMode === VolumeConstants.DIAL_MODE.IMAGE) {
@@ -2060,17 +2101,17 @@ class DialRenderer {
                 } else if (lightStyle === VolumeConstants.LIGHT_STYLE.CROSS) {
                     const rayCount = Math.max(220, Math.round(Math.PI * size * 1.2));
                     const stepAngle = (Math.PI * 2) / rayCount;
-                    const rayR = Math.max(1, R - 0.5);
+                    const rayR = Math.max(3, R - 1.5);
+                    const rStart = Math.max(2, R * 0.08);
                     for (let i = 0; i < rayCount; i++) {
                         const angle = i * stepAngle;
                         const diff = angle - lightRad;
                         const flare = (Math.abs(Math.sin(diff * 2)) ** 6);
                         const aF = GdiUtils.clamp(Math.round(flare * 42 * strMul * (0.92 + rnd() * 0.16)), 0, 255);
-                        const ex = cx + Math.sin(angle) * rayR;
-                        const ey = cy - Math.cos(angle) * rayR;
-                        if (aF > 0) gLight.DrawLine(cx, cy, ex, ey, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), aF));
+                        const sa = Math.sin(angle), ca = Math.cos(angle);
+                        if (aF > 0) gLight.DrawLine(cx + sa * rStart, cy - ca * rStart, cx + sa * rayR, cy - ca * rayR, 1, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), aF));
                     }
-                    gLight.FillEllipse(cx - 2, cy - 2, 4, 4, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(95 * strMul), 0, 255)));
+                    gLight.FillEllipse(cx - rStart, cy - rStart, rStart * 2, rStart * 2, GdiUtils.setAlpha(GdiUtils.RGB(255, 255, 255), GdiUtils.clamp(Math.round(45 * strMul), 0, 255)));
 
                 } else if (lightStyle === VolumeConstants.LIGHT_STYLE.STUDIO_SHEEN) {
                     renderStudioRim();
@@ -2112,10 +2153,12 @@ class DialRenderer {
             failed = true;
         } finally {
             if (gBase && bmpBase) {
+                try { gBase.SetSmoothingMode(0); } catch {}
                 try { bmpBase.ReleaseGraphics(gBase); } catch { failed = true; }
             }
             gBase = null;
             if (gLight && bmpLight) {
+                try { gLight.SetSmoothingMode(0); } catch {}
                 try { bmpLight.ReleaseGraphics(gLight); } catch { failed = true; }
             }
             gLight = null;
@@ -2133,6 +2176,7 @@ class DialRenderer {
                     mg.FillSolidRect(0, 0, size, size, GdiUtils.RGB(255, 255, 255));
                     mg.FillEllipse(0, 0, size, size, GdiUtils.RGB(0, 0, 0));
                 } finally {
+                    try { mg.SetSmoothingMode(0); } catch {}
                     mask.ReleaseGraphics(mg);
                 }
                 bmpBase.ApplyMask(mask);
@@ -2159,7 +2203,7 @@ class DialRenderer {
                 try { this.#bmpLightRaw = this.#bmpLight.CreateRawBitmap(); } catch { this.#bmpLightRaw = null; }
             }
 
-            this.#blitDial(gr, x, y, size, drawAngle, needLight);
+            this.#blitDial(gr, x, y, size, drawAngle, needLight, isOffscreen);
         } else {
             if (bmpBase?.Dispose)  { try { bmpBase.Dispose(); }  catch {} }
             if (bmpLight?.Dispose) { try { bmpLight.Dispose(); } catch {} }
@@ -2168,12 +2212,23 @@ class DialRenderer {
         }
     }
 
-    #blitDial(gr, x, y, size, drawAngle, needLight) {
+    #blitDial(gr, x, y, size, drawAngle, needLight, isOffscreen = false) {
+        if (isOffscreen) {
+            gr.SetInterpolationMode(2);
+            try {
+                if (this.#bmpBase) gr.DrawImage(this.#bmpBase, x, y, size, size, 0, 0, size, size, drawAngle, 255);
+                if (needLight && this.#bmpLight) gr.DrawImage(this.#bmpLight, x, y, size, size, 0, 0, size, size, 0, 255);
+            } finally {
+                try { gr.SetInterpolationMode(0); } catch {}
+            }
+            return;
+        }
+
         if (drawAngle === 0 && this.#bmpBaseRaw && typeof gr.GdiAlphaBlend === 'function') {
             gr.GdiAlphaBlend(this.#bmpBaseRaw, x, y, size, size, 0, 0, size, size, 255);
         } else if (this.#bmpBase) {
+            gr.SetInterpolationMode(2);
             try {
-                gr.SetInterpolationMode(2);
                 gr.DrawImage(this.#bmpBase, x, y, size, size, 0, 0, size, size, drawAngle, 255);
             } finally {
                 try { gr.SetInterpolationMode(0); } catch {}
@@ -2184,8 +2239,8 @@ class DialRenderer {
             if (this.#bmpLightRaw && typeof gr.GdiAlphaBlend === 'function') {
                 gr.GdiAlphaBlend(this.#bmpLightRaw, x, y, size, size, 0, 0, size, size, 255);
             } else if (this.#bmpLight) {
+                gr.SetInterpolationMode(2);
                 try {
-                    gr.SetInterpolationMode(2);
                     gr.DrawImage(this.#bmpLight, x, y, size, size, 0, 0, size, size, 0, 255);
                 } finally {
                     try { gr.SetInterpolationMode(0); } catch {}
@@ -2669,13 +2724,14 @@ class SceneCache {
                 const innerY = cy - cache.innerSize / 2;
                 dialRenderer.draw(
                     g, innerX, innerY, cache.innerSize, props.dialMode, dialImagePath, 
-                    theme, assetManager, bgRenderer, 0, false, props.dialLightStyle, props.dialLightAngle, props.dialLightStrength, props.showHighlight
+                    theme, assetManager, bgRenderer, 0, false, props.dialLightStyle, props.dialLightAngle, props.dialLightStrength, props.showHighlight, true
                 );
             }
         } catch {
             failed = true;
         } finally {
             if (g && bmp) {
+                try { g.SetSmoothingMode(0); } catch {}
                 try { bmp.ReleaseGraphics(g); } catch { failed = true; }
             }
             g = null;
@@ -3824,6 +3880,10 @@ class ContextMenuManager {
                     c.properties.set('syncBtnShowText', !props.syncBtnShowText);
                     c.state.requestFullRepaint();
                 }, { checked: props.syncBtnShowText });
+                syncMenu.addItem('Show Button Border', () => {
+                    c.properties.set('syncBtnBorder', !(props.syncBtnBorder !== false));
+                    c.state.requestFullRepaint();
+                }, { checked: props.syncBtnBorder !== false });
             });
         });
 
@@ -4393,13 +4453,25 @@ class VolumeKnobController {
             this.#cachedLcdThemeColor = activeTheme.color;
         }
         const ledCol = this.#cachedLcdThemeColor;
+        const showBorder = this.properties.values.syncBtnBorder !== false;
 
-        this.#drawSyncBox(gr, r, this.isLcdBtnHovered);
+        if (showBorder) {
+            this.#drawSyncBox(gr, r, this.isLcdBtnHovered);
+        }
 
         const showText = this.properties.values.syncBtnShowText;
         const dotRadius = Math.max(2, GdiUtils.scale(3));
         const dotX = showText ? r.x + GdiUtils.scale(8) : Math.round(r.x + r.w / 2);
         const dotY = Math.round(r.y + r.h / 2);
+
+        if (!showBorder && this.isLcdBtnHovered) {
+            const s1 = Math.max(1, GdiUtils.scale(1)), s2 = Math.max(2, GdiUtils.scale(2));
+            const hr = dotRadius + s2 + s1;
+            gr.SetSmoothingMode(2);
+            try { gr.DrawEllipse(dotX - hr, dotY - hr, hr * 2, hr * 2, 1, GdiUtils.setAlpha(ledCol, 120)); }
+            finally { try { gr.SetSmoothingMode(0); } catch {} }
+        }
+
         this.#drawSyncLed(gr, dotX, dotY, dotRadius, ledCol, syncOn, true);
 
         const font = showText ? HudManager.getFont(8, true) : null;
