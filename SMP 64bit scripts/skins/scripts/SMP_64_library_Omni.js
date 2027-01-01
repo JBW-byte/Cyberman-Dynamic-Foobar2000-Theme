@@ -2,7 +2,7 @@
 
 /*
  * ==============================================================================================
- * SMP 64bit Library Omni v2.7 (Production Hardened, Zero-Idle & CRT Retro Architecture)
+ * SMP 64bit Library Omni v2.8 (Production Hardened, Zero-Idle & CRT Retro Architecture)
  * Unified Virtualized Library Tree Surface with Multi-Disc, Subfolder Aggregation & CRT FX
  * Production Release for foobar2000 v2+ x64 (Spider Monkey Panel)
  * ==============================================================================================
@@ -18,7 +18,7 @@
 
 window.DefineScript('Library_Omni', {
     author: 'L.E.D.',
-    version: '2.7',
+    version: '2.8',
     features: { grab_focus: true, drag_n_drop: true }
 });
 
@@ -4972,6 +4972,16 @@ class ContextMenuManager {
 
         // 3. Selection
         topMenu.addSubMenu(selCount > 0 ? `Selection (${selCount})` : 'Selection', (selMenu) => {
+            selMenu.addItem('Create New Playlist from Selection...', () => {
+                c.createPlaylistFromSelection();
+            }, { disabled: !hasSel });
+
+            selMenu.addItem('Add Selection to Current Playlist', () => {
+                c.addSelectionToCurrentPlaylist();
+            }, { disabled: !hasSel });
+
+            selMenu.addSeparator();
+
             selMenu.addItem('Select All', () => {
                 c.virtualTree.selectedIndices.clear();
                 c.virtualTree.selectedKeys.clear();
@@ -6182,6 +6192,29 @@ class LibraryOmniController {
         }
     }
 
+    #resolveLibrarySelectionPlaylist() {
+        let plIdx = -1;
+        if (this.#libSelGuid && typeof plman.FindByGUID === 'function') {
+            const gp = plman.FindByGUID(this.#libSelGuid);
+            if (gp >= 0 && gp < plman.PlaylistCount && !this.#isPlaylistWriteLocked(gp)) plIdx = gp;
+        }
+        if (plIdx < 0) {
+            const fp1 = plman.FindPlaylist('Library Selection');
+            if (fp1 >= 0 && fp1 < plman.PlaylistCount && !this.#isPlaylistWriteLocked(fp1)) plIdx = fp1;
+        }
+        if (plIdx < 0) {
+            const fp2 = plman.FindPlaylist('Library Viewer Selection');
+            if (fp2 >= 0 && fp2 < plman.PlaylistCount && !this.#isPlaylistWriteLocked(fp2)) plIdx = fp2;
+        }
+        if (plIdx < 0) {
+            plIdx = plman.CreatePlaylist(plman.PlaylistCount, 'Library Selection');
+        }
+        if (plIdx >= 0 && plIdx < plman.PlaylistCount && typeof plman.GetGUID === 'function') {
+            try { this.#libSelGuid = plman.GetGUID(plIdx) || ''; } catch {}
+        }
+        return plIdx;
+    }
+
     sendSelectionToPlaylist(debounceMs = 0) {
         if (this.#sendPlaylistTimer) {
             window.ClearTimeout(this.#sendPlaylistTimer);
@@ -6200,25 +6233,7 @@ class LibraryOmniController {
             }
 
             try {
-                let plIdx = -1;
-                if (this.#libSelGuid && typeof plman.FindByGUID === 'function') {
-                    const gp = plman.FindByGUID(this.#libSelGuid);
-                    if (gp >= 0 && !this.#isPlaylistWriteLocked(gp)) plIdx = gp;
-                }
-                if (plIdx < 0) {
-                    const fp1 = plman.FindPlaylist('Library Selection');
-                    if (fp1 >= 0 && !this.#isPlaylistWriteLocked(fp1)) plIdx = fp1;
-                }
-                if (plIdx < 0) {
-                    const fp2 = plman.FindPlaylist('Library Viewer Selection');
-                    if (fp2 >= 0 && !this.#isPlaylistWriteLocked(fp2)) plIdx = fp2;
-                }
-                if (plIdx < 0) {
-                    plIdx = plman.CreatePlaylist(plman.PlaylistCount, 'Library Selection');
-                }
-                if (plIdx >= 0 && plIdx < plman.PlaylistCount && typeof plman.GetGUID === 'function') {
-                    try { this.#libSelGuid = plman.GetGUID(plIdx) || ''; } catch {}
-                }
+                const plIdx = this.#resolveLibrarySelectionPlaylist();
                 if (plIdx < 0 || this.#isPlaylistWriteLocked(plIdx)) return;
 
                 if (plman.ActivePlaylist !== plIdx) {
@@ -6682,20 +6697,21 @@ class LibraryOmniController {
 
     playSelectedNode(node) {
         if (!node || this.#lifecycle === LibraryOmniController.LIFECYCLE.SHUTDOWN) return;
+        if (this.#sendPlaylistTimer) {
+            window.ClearTimeout(this.#sendPlaylistTimer);
+            this.#sendPlaylistTimer = null;
+        }
+
         let tracks = [];
-        let name = 'Now Playing';
         let requestedFocusIdx = 0;
 
         if (node.type === LibraryStore.NODE_TYPE.TRACK) {
             tracks = node.trackList || [];
-            name = 'Track Selection';
             requestedFocusIdx = node.trackIndex ?? 0;
         } else if (node.type === LibraryStore.NODE_TYPE.ALBUM) {
             tracks = node.data?.tracks || [];
-            name = `${node.data.album} \u2013 ${node.data.artist}`;
         } else if (node.type === LibraryStore.NODE_TYPE.DISC) {
             tracks = node.data?.tracks || [];
-            name = `${node.data.label}`;
         } else if (node.type === LibraryStore.NODE_TYPE.FOLDER) {
             const collect = fd => {
                 let acc = [];
@@ -6708,19 +6724,11 @@ class LibraryOmniController {
                 return acc;
             };
             tracks = collect(node.data);
-            name = node.data.folderName;
         }
 
         if (!tracks.length) return;
 
-        let plIdx = plman.FindPlaylist(name);
-        if (plIdx >= 0 && this.#isPlaylistWriteLocked(plIdx)) {
-            plIdx = plman.CreatePlaylist(plman.PlaylistCount, name);
-        } else if (plIdx === -1) {
-            plIdx = plman.CreatePlaylist(plman.PlaylistCount, name);
-        } else {
-            plman.ClearPlaylist(plIdx);
-        }
+        const plIdx = this.#resolveLibrarySelectionPlaylist();
         if (plIdx < 0 || this.#isPlaylistWriteLocked(plIdx)) return;
 
         const list = fb.CreateHandleList();
@@ -6736,8 +6744,16 @@ class LibraryOmniController {
 
             if (list.Count > 0) {
                 const safeFocus = GdiUtils.clamp(mappedFocusIdx, 0, list.Count - 1);
-                plman.InsertPlaylistItems(plIdx, 0, list);
-                plman.ActivePlaylist = plIdx;
+                if (plman.ActivePlaylist !== plIdx) {
+                    plman.ActivePlaylist = plIdx;
+                }
+                try {
+                    window.NotifyOthers('JSSmoothBrowser->JSSmoothPlaylist:avoid_on_playlist_items_removed_callbacks_on_sendItemToPlaylist', true);
+                } catch {}
+                plman.ClearPlaylist(plIdx);
+                plman.InsertPlaylistItems(plIdx, 0, list, false);
+                plman.ClearPlaylistSelection(plIdx);
+                plman.SetPlaylistSelectionSingle(plIdx, safeFocus, true);
                 plman.SetPlaylistFocusItem(plIdx, safeFocus);
                 plman.ExecutePlaylistDefaultAction(plIdx, safeFocus);
             }
@@ -6745,6 +6761,83 @@ class LibraryOmniController {
             Debug.log('LibraryOmniController.playSelectedNode', e);
         } finally {
             if (typeof list.Dispose === 'function') { try { list.Dispose(); } catch {} }
+        }
+    }
+
+    createPlaylistFromSelection() {
+        if (this.#lifecycle !== LibraryOmniController.LIFECYCLE.LIVE) return;
+        const handles = this.getSelectionHandles();
+        if (!handles || handles.Count === 0) {
+            if (handles && typeof handles.Dispose === 'function') { try { handles.Dispose(); } catch {} }
+            return;
+        }
+
+        try {
+            let defaultName = 'New Playlist';
+            if (this.virtualTree.selectedIndices.size === 1) {
+                const onlyIdx = this.virtualTree.selectedIndices.values().next().value;
+                const node = this.libraryStore.flatNodes[onlyIdx];
+                if (node?.data) {
+                    if (node.type === LibraryStore.NODE_TYPE.ALBUM) {
+                        const art = node.data.albumArtist || node.data.artist;
+                        defaultName = art ? `${node.data.album} \u2013 ${art}` : (node.data.album || defaultName);
+                    } else if (node.type === LibraryStore.NODE_TYPE.DISC) {
+                        defaultName = node.data.label || defaultName;
+                    } else if (node.type === LibraryStore.NODE_TYPE.FOLDER) {
+                        defaultName = node.data.folderName || defaultName;
+                    } else if (node.type === LibraryStore.NODE_TYPE.TRACK) {
+                        defaultName = node.data.album || node.data.title || defaultName;
+                    }
+                }
+            }
+
+            const input = GdiUtils.prompt('Enter name for new playlist:', 'Create New Playlist from Selection', defaultName);
+            if (this.#lifecycle === LibraryOmniController.LIFECYCLE.SHUTDOWN || input === null) return;
+            const name = input.trim();
+            if (!name) return;
+
+            const plIdx = plman.CreatePlaylist(plman.PlaylistCount, name);
+            if (plIdx < 0 || this.#isPlaylistWriteLocked(plIdx)) return;
+
+            plman.InsertPlaylistItems(plIdx, 0, handles, false);
+            plman.ActivePlaylist = plIdx;
+            plman.ClearPlaylistSelection(plIdx);
+            plman.SetPlaylistSelectionSingle(plIdx, 0, true);
+            plman.SetPlaylistFocusItem(plIdx, 0);
+            this.showHUDNotification(`Created Playlist: ${name} (${handles.Count})`);
+        } catch (e) {
+            Debug.log('LibraryOmniController.createPlaylistFromSelection', e);
+        } finally {
+            if (typeof handles.Dispose === 'function') { try { handles.Dispose(); } catch {} }
+        }
+    }
+
+    addSelectionToCurrentPlaylist() {
+        if (this.#lifecycle !== LibraryOmniController.LIFECYCLE.LIVE) return;
+        const handles = this.getSelectionHandles();
+        if (!handles || handles.Count === 0) {
+            if (handles && typeof handles.Dispose === 'function') { try { handles.Dispose(); } catch {} }
+            return;
+        }
+
+        try {
+            let plIdx = plman.ActivePlaylist;
+            if (plIdx < 0 || plIdx >= plman.PlaylistCount) {
+                plIdx = plman.CreatePlaylist(plman.PlaylistCount, 'Playlist');
+                if (plIdx >= 0) plman.ActivePlaylist = plIdx;
+            }
+            if (plIdx < 0 || this.#isPlaylistWriteLocked(plIdx)) {
+                this.showHUDNotification('Current playlist is locked');
+                return;
+            }
+            const base = plman.PlaylistItemCount(plIdx);
+            plman.InsertPlaylistItems(plIdx, base, handles, false);
+            const plName = plman.GetPlaylistName(plIdx) || 'Playlist';
+            this.showHUDNotification(`Added ${handles.Count} to ${plName}`);
+        } catch (e) {
+            Debug.log('LibraryOmniController.addSelectionToCurrentPlaylist', e);
+        } finally {
+            if (typeof handles.Dispose === 'function') { try { handles.Dispose(); } catch {} }
         }
     }
 

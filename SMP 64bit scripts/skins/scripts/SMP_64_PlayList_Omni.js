@@ -2,7 +2,7 @@
 
 /*
  * ==============================================================================================
- * SMP 64bit Playlist Omni v2.7 (Production Hardened, Zero-Idle & CRT Retro Architecture)
+ * SMP 64bit Playlist Omni v2.8 (Production Hardened, Zero-Idle & CRT Retro Architecture)
  * Pre-Baked Rating Sprite Strips, High-Speed Virtualized Playlist Surface & CRT FX
  * Production Release for foobar2000 v2+ x64 (Spider Monkey Panel)
  * ==============================================================================================
@@ -18,7 +18,7 @@
 
 window.DefineScript('Playlist_Omni', {
     author: 'L.E.D.',
-    version: '2.7',
+    version: '2.8',
     features: { grab_focus: true, drag_n_drop: true }
 });
 
@@ -3371,6 +3371,16 @@ class SettingsSchema {
         { key: 'trackTextColor',             prop: 'user.trackTextColor',                         type: 'color', def: GdiUtils.RGB(255, 255, 255), resetAll: true },
         { key: 'autoLoadLibrarySelection',   prop: 'user.autoLoadLibrarySelection',               type: 'bool',  def: false, resetAll: true },
 
+        { key: 'showPlaylistsSection',       prop: 'Playlist.ShowPlaylistsSection',               type: 'bool',  def: true },
+        { key: 'playlistsExpanded',          prop: 'Playlist.PlaylistsExpanded',                  type: 'bool',  def: true },
+        { key: 'playlistsFilterMode',        prop: 'Playlist.PlaylistsFilterMode',                type: 'int',   def: 0,  min: 0, max: 2 },
+        { key: 'playlistsDrawerRows',        prop: 'Playlist.PlaylistsDrawerRows',                type: 'int',   def: 5,  min: 2, max: 15 },
+        { key: 'playlistsMonitorInternal',   prop: 'Playlist.PlaylistsMonitorInternal',           type: 'bool',  def: true, resetAll: true },
+        { key: 'playlistsCustomFolder',      prop: 'Playlist.PlaylistsCustomFolder',              type: 'str',   def: '',   resetAll: true },
+        { key: 'playlistsIncludeSubfolders', prop: 'Playlist.PlaylistsIncludeSubfolders',         type: 'bool',  def: true, resetAll: true },
+        { key: 'playlistsAutoMonitor',       prop: 'Playlist.PlaylistsAutoMonitor',               type: 'bool',  def: true, resetAll: true },
+        { key: 'playlistsSingleClickLoad',   prop: 'Playlist.PlaylistsSingleClickLoad',           type: 'bool',  def: false, resetAll: true },
+
         { key: 'crtMode',                    prop: 'Omni.CrtMode',                                type: 'bool',  def: false },
         { key: 'crtPhosphor',                prop: 'Omni.CrtPhosphor',                            type: 'int',   def: 0,     min: 0, max: 3 },
         { key: 'crtScanlines',               prop: 'Omni.CrtScanlines',                           type: 'bool',  def: true },
@@ -4537,9 +4547,18 @@ class ThemeManager {
 class LayoutMetrics {
     rowH = 0;
     headerH = 0;
+    headerTop = 0;
     isDouble = false;
     titleZoneH = 0;
     artistZoneH = 0;
+
+    plSectionTop = 0;
+    plBarH = 0;
+    plDrawerTop = 0;
+    plDrawerH = 0;
+    plSectionH = 0;
+    plRowH = 0;
+    plVisibleRows = 0;
 
     viewX = 0;
     viewY = 0;
@@ -4555,7 +4574,7 @@ class LayoutMetrics {
         BIT_X: 0, BIT_W: 0, SR_X: 0, SR_W: 0, BD_X: 0, BD_W: 0, CH_X: 0, CH_W: 0, FMT_X: 0, FMT_W: 0, SHOW: {}
     };
 
-    rebuild(settings, themeManager, compositor, textMeasurer) {
+    rebuild(settings, themeManager, compositor, textMeasurer, playlistsSection = null) {
         const bL         = GdiUtils.scale(settings.borderLeft ?? settings.borderSize ?? 0);
         const bR         = GdiUtils.scale(settings.borderRight ?? settings.borderSize ?? 0);
         const bT         = GdiUtils.scale(settings.borderTop ?? settings.borderSize ?? 0);
@@ -4606,8 +4625,38 @@ class LayoutMetrics {
             if (pad + tH + GdiUtils.scale(2) + sH + pad > this.headerH) this.headerH += this.titleZoneH;
         }
 
-        this.listTop = this.viewY + this.headerH;
-        this.listH   = Math.max(0, this.viewH - this.headerH);
+        this.plSectionTop = this.viewY;
+        if (settings.showPlaylistsSection) {
+            this.plRowH = Math.max(GdiUtils.scale(22), this.titleZoneH);
+            this.plBarH = this.plRowH;
+            const availAfterBar = Math.max(0, this.viewH - this.headerH - this.plBarH);
+            const reserveTrackH = Math.min(availAfterBar, this.rowH * 2);
+            const maxDrawerH = Math.max(0, availAfterBar - reserveTrackH);
+            const maxRowsBySpace = this.plRowH > 0 ? Math.floor(maxDrawerH / this.plRowH) : 0;
+
+            if (settings.playlistsExpanded && maxRowsBySpace > 0) {
+                const itemCnt = playlistsSection ? Math.max(1, playlistsSection.items.length) : 1;
+                const capRows = GdiUtils.clamp(settings.playlistsDrawerRows || 5, 2, 15);
+                this.plVisibleRows = Math.min(itemCnt, capRows, maxRowsBySpace);
+                this.plDrawerH = this.plVisibleRows * this.plRowH;
+            } else {
+                this.plVisibleRows = 0;
+                this.plDrawerH = 0;
+            }
+            this.plDrawerTop = this.plSectionTop + this.plBarH;
+            this.plSectionH = this.plBarH + this.plDrawerH;
+        } else {
+            this.plBarH = 0;
+            this.plDrawerTop = this.plSectionTop;
+            this.plDrawerH = 0;
+            this.plSectionH = 0;
+            this.plRowH = 0;
+            this.plVisibleRows = 0;
+        }
+
+        this.headerTop = this.viewY + this.plSectionH;
+        this.listTop   = this.headerTop + this.headerH;
+        this.listH     = Math.max(0, this.viewH - this.plSectionH - this.headerH);
 
         if (themeManager.isTerminalTech && fTrack && window.Width > 0) {
             this.rebuildTerm(fTrack, settings, textMeasurer);
@@ -5151,6 +5200,599 @@ class VirtualListEngine {
 }
 
 // ============================================================================================
+// 11B. PLAYLISTS SECTION & MONITORED FOLDER ENGINE (playlists-v2.0 + CUSTOM FORMATS)
+// ============================================================================================
+class PlaylistsSectionEngine {
+    static EXTS = ['.fpl', '.fplite', '.m3u', '.m3u8', '.pls', '.xspf', '.asx', '.wpl', '.b4s', '.mpcpl', '.cue'];
+    static FILTER_LABELS = ['All', 'v2.0', 'Folder'];
+    static MAX_FILES = 500;
+    static MAX_DIRS_PER_LEVEL = 50;
+
+    internalPlaylists = [];
+    folderPlaylists = [];
+    items = [];
+    scrollRow = 0;
+    selectedFolderPath = '';
+    hoveredZone = '';
+    hoveredRowIdx = -1;
+    draggingSB = false;
+    sbY = 0;
+    sbStartRow = 0;
+
+    #internalSig = '';
+    #customSig = '';
+    #customCfgKey = '';
+    #watchTimer = null;
+    #watchWasHidden = false;
+    #lastSyncState = null;
+    #barRects = { filter: null, save: null, refresh: null };
+
+    static getInternalDir() {
+        return GdiUtils.sanitizePath(`${GdiUtils.getProfilePath()}playlists-v2.0`);
+    }
+
+    static parseFplitePaths(text) {
+        if (!text) return [];
+        const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+        const out = [];
+        for (let i = 0; i < lines.length; i++) {
+            let line = lines[i].trim();
+            if (!line || line.startsWith('#')) continue;
+            if (/^file:\/\//i.test(line)) {
+                line = line.replace(/^file:\/\/\/?/i, '');
+                if (/^[a-zA-Z]:/.test(line)) {
+                    line = line.replace(/\//g, '\\');
+                } else if (line.startsWith('/')) {
+                    line = line.substring(1);
+                } else {
+                    line = `\\\\${line.replace(/\//g, '\\')}`;
+                }
+            }
+            out.push(line);
+        }
+        return out;
+    }
+
+    #isPlaylistWriteLocked(plIdx) {
+        if (plIdx < 0) return true;
+        try {
+            if (typeof plman.IsAutoPlaylist === 'function' && plman.IsAutoPlaylist(plIdx)) return true;
+            if (typeof plman.GetPlaylistLockedActions === 'function') {
+                const actions = plman.GetPlaylistLockedActions(plIdx);
+                return Array.isArray(actions) && (actions.includes('AddItems') || actions.includes('RemoveItems'));
+            } else if (typeof plman.IsPlaylistLocked === 'function' && plman.IsPlaylistLocked(plIdx)) {
+                return true;
+            }
+        } catch {}
+        return false;
+    }
+
+    #scanInternal(settings, force = false) {
+        if (!settings.playlistsMonitorInternal) {
+            const changed = this.internalPlaylists.length > 0 || this.#internalSig !== '';
+            this.internalPlaylists = [];
+            this.#internalSig = '';
+            return changed;
+        }
+
+        const dir = PlaylistsSectionEngine.getInternalDir();
+        const sigParts = [];
+        const list = [];
+        const seenGuids = new Set();
+        const seenNames = new Set();
+
+        const activePl = plman.ActivePlaylist;
+        const plCount = plman.PlaylistCount | 0;
+        let playingPl = -1;
+        try {
+            if (fb.IsPlaying) {
+                const loc = plman.GetPlayingItemLocation();
+                if (loc && loc.IsValid) playingPl = loc.PlaylistIndex;
+            }
+        } catch {}
+
+        // 1. Live playlists in exact foobar2000 tab order
+        for (let i = 0; i < plCount; i++) {
+            let name = `Playlist ${i + 1}`;
+            let count = 0;
+            let guid = '';
+            let isAuto = false;
+            try { name = plman.GetPlaylistName(i) || name; } catch {}
+            try { count = plman.PlaylistItemCount(i) | 0; } catch {}
+            try { if (typeof plman.GetGUID === 'function') guid = (plman.GetGUID(i) || '').toUpperCase(); } catch {}
+            try { isAuto = typeof plman.IsAutoPlaylist === 'function' && Boolean(plman.IsAutoPlaylist(i)); } catch {}
+
+            if (guid) seenGuids.add(guid);
+            seenNames.add(name.toLowerCase().trim());
+
+            const fplitePath = (dir && guid) ? `${dir}\\playlist-${guid}.fplite` : '';
+            const hasFile = Boolean(fplitePath && utils.IsFile(fplitePath));
+            const fMtime = hasFile && typeof utils.GetLastModified === 'function' ? utils.GetLastModified(fplitePath) : 0;
+
+            sigParts.push(`L:${i}:${guid}:${name}:${count}:${i === activePl ? 1 : 0}:${i === playingPl ? 1 : 0}:${fMtime}`);
+            list.push({
+                kind: 'internal',
+                key: `v2:${guid || `${i}:${name.toLowerCase()}`}`,
+                uuid: guid,
+                name,
+                displayName: name,
+                ext: hasFile ? 'FPLITE' : 'LIVE',
+                path: hasFile ? fplitePath : '',
+                mtime: fMtime,
+                plIndex: i,
+                count,
+                isActive: i === activePl,
+                isPlaying: i === playingPl,
+                isAuto,
+                isLocked: this.#isPlaylistWriteLocked(i)
+            });
+        }
+
+        // 2. Unloaded / disk-only entries from profile\playlists-v2.0\index.txt + playlist-*.fplite
+        if (dir && utils.IsDirectory(dir)) {
+            const indexNames = new Map();
+            const indexPath = `${dir}\\index.txt`;
+            if (utils.IsFile(indexPath)) {
+                try {
+                    const idxMtime = typeof utils.GetLastModified === 'function' ? utils.GetLastModified(indexPath) : 0;
+                    sigParts.push(`IDX:${idxMtime}`);
+                    const rawIdx = utils.ReadUTF8(indexPath) || '';
+                    const lines = rawIdx.replace(/^\uFEFF/, '').split(/\r?\n/);
+                    for (let i = 0; i < lines.length; i++) {
+                        const line = lines[i].trim();
+                        if (!line) continue;
+                        const colon = line.indexOf(':');
+                        if (colon <= 0) continue;
+                        const uuid = line.substring(0, colon).trim().toUpperCase();
+                        const name = line.substring(colon + 1).trim();
+                        if (uuid && name) indexNames.set(uuid, name);
+                    }
+                } catch (e) {
+                    Debug.log('PlaylistsSectionEngine.readIndexTxt', e);
+                }
+            }
+
+            try {
+                const fpliteFiles = utils.Glob(`${dir}\\playlist-*.fplite`);
+                if (Array.isArray(fpliteFiles)) {
+                    for (const fp of fpliteFiles) {
+                        if (typeof fp !== 'string') continue;
+                        const base = fp.substring(fp.lastIndexOf('\\') + 1, fp.lastIndexOf('.'));
+                        const uuid = base.replace(/^playlist-/i, '').toUpperCase();
+                        if (seenGuids.has(uuid)) continue;
+
+                        const name = indexNames.get(uuid) || uuid;
+                        if (seenNames.has(name.toLowerCase().trim())) continue;
+                        const fMtime = typeof utils.GetLastModified === 'function' ? utils.GetLastModified(fp) : 0;
+                        sigParts.push(`D:${uuid}:${name}:${fMtime}`);
+                        list.push({
+                            kind: 'internal',
+                            key: `v2disk:${uuid}`,
+                            uuid,
+                            name,
+                            displayName: indexNames.has(uuid) ? name : `${uuid} (Unindexed)`,
+                            ext: 'FPLITE',
+                            path: fp,
+                            mtime: fMtime,
+                            plIndex: -1,
+                            count: -1,
+                            isActive: false,
+                            isPlaying: false,
+                            isAuto: false,
+                            isLocked: false
+                        });
+                    }
+                }
+            } catch (e) {
+                Debug.log('PlaylistsSectionEngine.scanFplite', e);
+            }
+        }
+
+        const newSig = sigParts.join('|');
+        const changed = force || (newSig !== this.#internalSig);
+        this.#internalSig = newSig;
+        if (changed) this.internalPlaylists = list;
+        return changed;
+    }
+
+    #scanCustom(settings, resolveDirFn, force = false) {
+        const resolvedRoot = resolveDirFn(settings.playlistsCustomFolder || '');
+        const includeSub = Boolean(settings.playlistsIncludeSubfolders);
+        const cfgKey = `${resolvedRoot}|${includeSub ? 1 : 0}`;
+        if (cfgKey !== this.#customCfgKey) {
+            force = true;
+            this.#customCfgKey = cfgKey;
+        }
+
+        if (!resolvedRoot || !utils.IsDirectory(resolvedRoot)) {
+            const hadItems = this.folderPlaylists.length > 0 || this.#customSig !== '';
+            this.folderPlaylists = [];
+            this.#customSig = '';
+            return hadItems;
+        }
+
+        const collected = [];
+        const sigParts = [];
+        const rootLen = resolvedRoot.endsWith('\\') ? resolvedRoot.length : resolvedRoot.length + 1;
+
+        const walk = (dir, depth) => {
+            if (collected.length >= PlaylistsSectionEngine.MAX_FILES) return;
+            const sep = dir.endsWith('\\') ? '' : '\\';
+            try {
+                const dirMtime = typeof utils.GetLastModified === 'function' ? utils.GetLastModified(dir) : 0;
+                sigParts.push(`D:${dir}:${dirMtime}`);
+
+                const files = utils.Glob(`${dir}${sep}*.*`);
+                if (Array.isArray(files)) {
+                    for (let i = 0; i < files.length && collected.length < PlaylistsSectionEngine.MAX_FILES; i++) {
+                        const f = files[i];
+                        if (typeof f !== 'string') continue;
+                        const dot = f.lastIndexOf('.');
+                        if (dot === -1) continue;
+                        const ext = f.substring(dot).toLowerCase();
+                        if (!PlaylistsSectionEngine.EXTS.includes(ext)) continue;
+
+                        const slash = f.lastIndexOf('\\');
+                        const baseName = f.substring(slash + 1, dot);
+                        const rel = f.substring(rootLen, dot);
+                        const mtime = typeof utils.GetLastModified === 'function' ? utils.GetLastModified(f) : 0;
+
+                        sigParts.push(`F:${f}:${mtime}`);
+                        collected.push({
+                            kind: 'folder',
+                            key: `fld:${f.toLowerCase()}`,
+                            name: baseName,
+                            displayName: rel || baseName,
+                            ext: ext.substring(1).toUpperCase(),
+                            path: f,
+                            mtime,
+                            loadedIndex: -1
+                        });
+                    }
+                }
+
+                if (includeSub && depth < 2 && collected.length < PlaylistsSectionEngine.MAX_FILES) {
+                    const subs = utils.Glob(`${dir}${sep}*`, 0);
+                    if (Array.isArray(subs)) {
+                        let subCount = 0;
+                        for (let i = 0; i < subs.length && subCount < PlaylistsSectionEngine.MAX_DIRS_PER_LEVEL; i++) {
+                            const sub = subs[i];
+                            if (typeof sub !== 'string') continue;
+                            const sName = sub.substring(sub.lastIndexOf('\\') + 1);
+                            if (sName === '.' || sName === '..') continue;
+                            if (utils.IsDirectory(sub)) {
+                                subCount++;
+                                walk(sub, depth + 1);
+                            }
+                        }
+                    }
+                }
+            } catch (e) {
+                Debug.log('PlaylistsSectionEngine.scanCustom', e);
+            }
+        };
+
+        walk(resolvedRoot, 0);
+        collected.sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { numeric: true, sensitivity: 'base' }));
+
+        const newSig = sigParts.join('|');
+        const changed = force || (newSig !== this.#customSig);
+        this.#customSig = newSig;
+        if (changed) this.folderPlaylists = collected;
+        return changed;
+    }
+
+    refresh(settings, resolveDirFn, force = false) {
+        const chInt = this.#scanInternal(settings, force);
+        const chCus = this.#scanCustom(settings, resolveDirFn, force);
+
+        if (chInt || chCus || force) {
+            const nameToIdx = new Map();
+            for (const ip of this.internalPlaylists) {
+                if (ip.plIndex >= 0) {
+                    const k = ip.name.toLowerCase().trim();
+                    if (!nameToIdx.has(k)) nameToIdx.set(k, ip.plIndex);
+                }
+            }
+            for (const fp of this.folderPlaylists) {
+                const idx = nameToIdx.get(fp.name.toLowerCase().trim());
+                fp.loadedIndex = (idx !== undefined) ? idx : -1;
+            }
+            this.rebuildItems(settings.playlistsFilterMode);
+            return true;
+        }
+        return false;
+    }
+
+    rebuildItems(filterMode = 0) {
+        const mode = GdiUtils.clamp(filterMode | 0, 0, 2);
+        if (mode === 1) {
+            this.items = this.internalPlaylists.slice();
+        } else if (mode === 2) {
+            this.items = this.folderPlaylists.slice();
+        } else {
+            this.items = [...this.internalPlaylists, ...this.folderPlaylists];
+        }
+        this.clampScroll(this.items.length);
+    }
+
+    clampScroll(visibleRows = 5) {
+        const maxRow = Math.max(0, this.items.length - Math.max(1, visibleRows));
+        this.scrollRow = GdiUtils.clamp(Math.round(this.scrollRow), 0, maxRow);
+    }
+
+    updateWatchTimer(settings, resolveDirFn, onChanged) {
+        this.#lastSyncState = { settings, resolveDirFn, onChanged };
+        const shouldRun = Boolean(settings.showPlaylistsSection && settings.playlistsExpanded && settings.playlistsAutoMonitor);
+        if (!shouldRun) {
+            this.#watchWasHidden = false;
+            this.stopWatch();
+            return;
+        }
+        if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
+            this.#watchWasHidden = true;
+            this.stopWatch();
+            return;
+        }
+        this.#watchWasHidden = false;
+        if (this.#watchTimer) return;
+
+        this.#watchTimer = window.SetInterval(() => {
+            if (!this.#lastSyncState) {
+                this.stopWatch();
+                return;
+            }
+            const st = this.#lastSyncState.settings;
+            if (!st.showPlaylistsSection || !st.playlistsExpanded || !st.playlistsAutoMonitor) {
+                this.stopWatch();
+                return;
+            }
+            if (!window.IsVisible || window.Width <= 0 || window.Height <= 0) {
+                this.#watchWasHidden = true;
+                this.stopWatch();
+                return;
+            }
+            if (this.refresh(st, this.#lastSyncState.resolveDirFn, false)) {
+                this.#lastSyncState.onChanged();
+            }
+        }, 3000);
+    }
+
+    markHidden() {
+        if (this.#watchTimer) {
+            this.#watchWasHidden = true;
+            this.stopWatch();
+        }
+    }
+
+    resumeWatchIfNeeded() {
+        if (this.#watchWasHidden && this.#lastSyncState) {
+            this.#watchWasHidden = false;
+            const { settings, resolveDirFn, onChanged } = this.#lastSyncState;
+            if (this.refresh(settings, resolveDirFn, false)) {
+                onChanged();
+            }
+            this.updateWatchTimer(settings, resolveDirFn, onChanged);
+        }
+    }
+
+    stopWatch() {
+        if (this.#watchTimer) {
+            window.ClearInterval(this.#watchTimer);
+            this.#watchTimer = null;
+        }
+    }
+
+    hitTest(x, y, lm) {
+        if (!lm || lm.plSectionH <= 0 || x < lm.viewX || x >= lm.viewRight) return null;
+        if (y >= lm.plSectionTop && y < lm.plSectionTop + lm.plBarH) {
+            const hitBox = (r) => r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+            if (hitBox(this.#barRects.save))    return { zone: 'save' };
+            if (hitBox(this.#barRects.refresh)) return { zone: 'refresh' };
+            if (hitBox(this.#barRects.filter))  return { zone: 'filter' };
+            return { zone: 'toggle' };
+        }
+        if (lm.plDrawerH > 0 && y >= lm.plDrawerTop && y < lm.plDrawerTop + lm.plDrawerH) {
+            const sbHitW = Math.max(GdiUtils.scale(14), GdiUtils.scale(6));
+            if (this.items.length > lm.plVisibleRows && x >= lm.viewRight - sbHitW) {
+                return { zone: 'scrollbar' };
+            }
+            const relRow = Math.floor((y - lm.plDrawerTop) / lm.plRowH);
+            const idx = this.scrollRow + relRow;
+            if (idx >= 0 && idx < this.items.length) {
+                return { zone: 'row', index: idx, item: this.items[idx] };
+            }
+            return { zone: 'drawerEmpty' };
+        }
+        return null;
+    }
+
+    draw(gr, lm, themeManager, textMeasurer, settings, compositor, playbackManager) {
+        if (!settings.showPlaylistsSection || lm.plSectionH <= 0 || !themeManager.SF) return;
+
+        const vx = lm.viewX;
+        const vw = lm.viewW;
+        const vRight = lm.viewRight;
+        const barTop = lm.plSectionTop;
+        const barH = lm.plBarH;
+        const s = themeManager.SF.s;
+        const smallFont = themeManager.SF.fonts.small || themeManager.SF.fonts.track;
+        if (!smallFont) return;
+
+        const crtPal = CrtOverlayEngine.getPhosphor(settings);
+        let hlCol = themeManager.getHighlightColor(settings, compositor);
+        let playingTextCol = ThemeManager.PLAY_COLOURS[settings.playingTextColIdx] || GdiUtils.RGB(255, 255, 255);
+        let txtCol = settings.useTrackTextColor ? settings.trackTextColor : (s.colText || GdiUtils.RGB(235, 235, 240));
+        let dimCol = settings.useSubHeaderTextColor ? settings.subHeaderTextColor : (s.colDim || GdiUtils.RGBA(255, 255, 255, 130));
+        if (settings.style === 1 && compositor.domColours.length > 0) {
+            if (!settings.useTrackTextColor) txtCol = themeManager.dynRowCache.txtCol;
+            if (!settings.useSubHeaderTextColor) dimCol = themeManager.dynRowCache.dimColVal;
+        }
+        if (crtPal) {
+            hlCol = crtPal.accent;
+            playingTextCol = crtPal.playingText;
+            txtCol = crtPal.text;
+            dimCol = crtPal.dim;
+        }
+
+        const s2  = GdiUtils.scale(2);
+        const s3  = GdiUtils.scale(3);
+        const s4  = GdiUtils.scale(4);
+        const s6  = GdiUtils.scale(6);
+        const s8  = GdiUtils.scale(8);
+        const s10 = GdiUtils.scale(10);
+        const s14 = GdiUtils.scale(14);
+        const s16 = GdiUtils.scale(16);
+
+        const barBg = crtPal ? GdiUtils.setAlpha(crtPal.accent, 18) : GdiUtils.RGBA(0, 0, 0, 65);
+        const lineCol = crtPal ? GdiUtils.setAlpha(crtPal.accent, 65) : GdiUtils.RGBA(255, 255, 255, 32);
+        gr.FillSolidRect(vx, barTop, vw, barH, barBg);
+        gr.FillSolidRect(vx, barTop, vw, 1, lineCol);
+        if (this.hoveredZone === 'toggle') {
+            gr.FillSolidRect(vx, barTop, vw, barH, GdiUtils.RGBA(255, 255, 255, 10));
+        }
+
+        let rx = vRight - s8;
+        const pillH = Math.max(GdiUtils.scale(16), Math.min(barH - s6, smallFont.Height + s4));
+        const pillY = barTop + Math.floor((barH - pillH) / 2);
+        const vOffPill = Math.max(0, Math.floor((pillH - smallFont.Height) / 2));
+
+        const drawPill = (label, zoneKey, accent = false) => {
+            const tw = Math.ceil(textMeasurer.get(label, smallFont));
+            const pw = Math.max(pillH, tw + s10);
+            rx -= pw;
+            const px = rx;
+            const hov = this.hoveredZone === zoneKey;
+            const bg = hov
+                ? GdiUtils.setAlpha(hlCol, 80)
+                : (accent ? GdiUtils.setAlpha(hlCol, 38) : GdiUtils.RGBA(255, 255, 255, 18));
+            gr.FillSolidRect(px, pillY, pw, pillH, bg);
+            gr.DrawRect(px, pillY, pw - 1, pillH - 1, 1, GdiUtils.setAlpha(accent ? hlCol : txtCol, hov ? 180 : 50));
+            CrtOverlayEngine.drawText(gr, label, smallFont, hov ? playingTextCol : (accent ? hlCol : txtCol), px + Math.floor((pw - tw) / 2), pillY + vOffPill, tw + s2, smallFont.Height + s2, 0, settings, false);
+            rx -= s6;
+            return { x: px, y: pillY, w: pw, h: pillH };
+        };
+
+        this.#barRects.save = drawPill('+ Save', 'save', false);
+        this.#barRects.refresh = drawPill('\u21BB', 'refresh', false);
+        const fLbl = `${PlaylistsSectionEngine.FILTER_LABELS[settings.playlistsFilterMode | 0]}`;
+        this.#barRects.filter = drawPill(fLbl, 'filter', (settings.playlistsFilterMode | 0) !== 0);
+
+        const activeInternal = this.internalPlaylists.find(p => p.isActive);
+        const chev = settings.playlistsExpanded ? '\u25BC' : '\u25B6';
+        const summary = settings.playlistsExpanded
+            ? `PLAYLISTS  (${this.internalPlaylists.length} v2.0 \u00B7 ${this.folderPlaylists.length} folder)`
+            : `PLAYLISTS  \u2014  ${activeInternal ? `${activeInternal.name} (${Math.max(0, activeInternal.count)})` : 'None'}`;
+        const vOffBar = Math.max(0, Math.floor((barH - smallFont.Height) / 2));
+        const chevW = Math.max(s14, Math.ceil(textMeasurer.get(chev, smallFont)) + s4);
+        CrtOverlayEngine.drawText(gr, chev, smallFont, hlCol, vx + s8, barTop + vOffBar, chevW, smallFont.Height + s2, 0, settings, false);
+        const titleMaxW = Math.max(GdiUtils.scale(40), rx - (vx + s8 + chevW + s4) - s6);
+        CrtOverlayEngine.drawText(gr, summary, smallFont, txtCol, vx + s8 + chevW + s4, barTop + vOffBar, titleMaxW, smallFont.Height + s2, 0x1004, settings, false);
+
+        if (lm.plDrawerH > 0) {
+            const dTop = lm.plDrawerTop;
+            const dH = lm.plDrawerH;
+            const rowH = lm.plRowH;
+            const visRows = lm.plVisibleRows;
+
+            const drawerBg = crtPal ? GdiUtils.setAlpha(crtPal.bg, 225) : GdiUtils.RGBA(0, 0, 0, 95);
+            gr.FillSolidRect(vx, dTop, vw, dH, drawerBg);
+            gr.FillSolidRect(vx, dTop, vw, 1, GdiUtils.RGBA(255, 255, 255, 16));
+
+            if (this.items.length === 0) {
+                const emptyMsg = settings.playlistsFilterMode === 2
+                    ? (settings.playlistsCustomFolder ? `No playlist files in "${settings.playlistsCustomFolder}"` : 'No custom folder set (Right-click to set folder)')
+                    : 'No playlists found';
+                const vOffEmpty = Math.max(0, Math.floor((dH - smallFont.Height) / 2));
+                CrtOverlayEngine.drawText(gr, emptyMsg, smallFont, dimCol, vx + s16, dTop + vOffEmpty, Math.max(1, vw - s16 * 2), smallFont.Height + s2, 0x1004, settings, false);
+            } else {
+                const hasSB = this.items.length > visRows;
+                const sbReserve = hasSB ? s10 : 0;
+                const vOffRow = Math.max(0, Math.floor((rowH - smallFont.Height) / 2));
+                const iconSlotW = Math.max(s16, Math.ceil(textMeasurer.get('\u25B6', smallFont)) + s6);
+
+                for (let r = 0; r < visRows; r++) {
+                    const idx = this.scrollRow + r;
+                    if (idx >= this.items.length) break;
+                    const item = this.items[idx];
+                    const ry = dTop + r * rowH;
+
+                    const isInt = item.kind === 'internal';
+                    const livePartner = (!isInt && item.loadedIndex >= 0)
+                        ? this.internalPlaylists.find(p => p.plIndex === item.loadedIndex)
+                        : null;
+                    const isActive = isInt ? item.isActive : Boolean(livePartner?.isActive);
+                    const isPlaying = isInt ? item.isPlaying : Boolean(livePartner?.isPlaying);
+                    const isSelFolder = !isInt && this.selectedFolderPath && item.path === this.selectedFolderPath;
+                    const isHov = this.hoveredZone === 'row' && this.hoveredRowIdx === idx;
+
+                    if (r % 2 === 1) {
+                        gr.FillSolidRect(vx, ry, vw - sbReserve, rowH, GdiUtils.RGBA(255, 255, 255, 6));
+                    }
+                    if (isActive || isPlaying) {
+                        gr.FillSolidRect(vx, ry, vw - sbReserve, rowH, GdiUtils.setAlpha(hlCol, playbackManager.isPaused ? 22 : 38));
+                        gr.FillSolidRect(vx, ry, s3, rowH, hlCol);
+                    } else if (isSelFolder) {
+                        gr.FillSolidRect(vx, ry, vw - sbReserve, rowH, GdiUtils.setAlpha(hlCol, 45));
+                    }
+                    if (isHov) {
+                        gr.FillSolidRect(vx, ry, vw - sbReserve, rowH, GdiUtils.RGBA(255, 255, 255, 18));
+                    }
+
+                    const glyph = isPlaying ? '\u25B6' : (isInt ? (isActive ? '\u25CF' : '\u2261') : '\u25C7');
+                    const glyphCol = (isPlaying || isActive) ? hlCol : dimCol;
+                    CrtOverlayEngine.drawText(gr, glyph, smallFont, glyphCol, vx + s8, ry + vOffRow, iconSlotW, smallFont.Height + s2, 0, settings, false);
+
+                    let metaStr = '';
+                    if (isInt) {
+                        const parts = [];
+                        if (item.count >= 0) parts.push(`${item.count} trk`);
+                        if (item.isAuto) parts.push('AUTO');
+                        if (isPlaying) parts.push('PLAYING');
+                        else if (isActive) parts.push('ACTIVE');
+                        else if (item.plIndex < 0) parts.push('DISK');
+                        else parts.push('v2.0');
+                        metaStr = parts.join(' \u00B7 ');
+                    } else {
+                        metaStr = item.ext;
+                        if (item.loadedIndex >= 0) metaStr += ' \u00B7 OPEN';
+                    }
+
+                    const metaW = Math.ceil(textMeasurer.get(metaStr, smallFont));
+                    const metaX = vRight - s8 - sbReserve - metaW;
+                    const metaCol = (isPlaying || isActive || (!isInt && item.loadedIndex >= 0)) ? hlCol : dimCol;
+                    CrtOverlayEngine.drawText(gr, metaStr, smallFont, metaCol, metaX, ry + vOffRow, metaW + s2, smallFont.Height + s2, 0, settings, false);
+
+                    const nameX = vx + s8 + iconSlotW + s2;
+                    const nameMaxW = Math.max(GdiUtils.scale(40), metaX - nameX - s8);
+                    const nameCol = (isPlaying || isActive) ? playingTextCol : txtCol;
+                    CrtOverlayEngine.drawText(gr, item.displayName, smallFont, nameCol, nameX, ry + vOffRow, nameMaxW, smallFont.Height + s2, 0x1004, settings, isPlaying || isActive);
+                }
+
+                if (hasSB) {
+                    const sbX = vRight - s6;
+                    const thumbH = Math.max(GdiUtils.scale(16), Math.floor((dH * visRows) / this.items.length));
+                    const maxRow = Math.max(1, this.items.length - visRows);
+                    const thumbY = dTop + Math.floor((this.scrollRow * (dH - thumbH)) / maxRow);
+                    gr.FillSolidRect(sbX, dTop, s6, dH, GdiUtils.RGBA(255, 255, 255, 10));
+                    gr.FillSolidRect(sbX, thumbY, s6, thumbH, crtPal ? GdiUtils.setAlpha(crtPal.accent, 120) : GdiUtils.RGBA(255, 255, 255, 85));
+                }
+            }
+        }
+
+        gr.FillSolidRect(vx, barTop + lm.plSectionH - 1, vw, 1, lineCol);
+    }
+
+    dispose() {
+        this.stopWatch();
+        this.#lastSyncState = null;
+        this.internalPlaylists = [];
+        this.folderPlaylists = [];
+        this.items = [];
+    }
+}
+
+// ============================================================================================
 // 12. VIRTUAL KEY CODES & CURSOR CONSTANTS
 // ============================================================================================
 const VK_ESCAPE    = 0x1B;
@@ -5201,6 +5843,11 @@ class ContextMenuManager {
         if (c.lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return false;
         if (c.themeManager.activeSlider) {
             c.dismissActiveSlider();
+        }
+
+        const plHit = c.playlistsSection.hitTest(x, y, c.layoutMetrics);
+        if (plHit) {
+            return this.#showPlaylistsContextMenu(x, y, plHit);
         }
 
         const activePl = plman.ActivePlaylist;
@@ -5334,6 +5981,30 @@ class ContextMenuManager {
                 c.sm.setNow(SettingsManager.PROPERTY_KEYS.HDR_COLLAPSED, s.headerCollapsed);
                 c.rebuildLayout();
             }, { checked: s.headerCollapsed });
+            viewM.addItem('Show Playlists Section', () => {
+                s.showPlaylistsSection = !s.showPlaylistsSection;
+                c.sm.setNow('Playlist.ShowPlaylistsSection', s.showPlaylistsSection);
+                c.playlistsSection.updateWatchTimer(s, p => c.resolveProfileFolder(p), () => c.onPlaylistsFolderChanged());
+                c.rebuildLayout();
+            }, { checked: s.showPlaylistsSection });
+            viewM.addSubMenu('Playlists Section', (plSecM) => {
+                plSecM.addItem('Expand Drawer', () => {
+                    s.showPlaylistsSection = true;
+                    s.playlistsExpanded = !s.playlistsExpanded;
+                    c.sm.setNow('Playlist.ShowPlaylistsSection', true);
+                    c.sm.setNow('Playlist.PlaylistsExpanded', s.playlistsExpanded);
+                    c.playlistsSection.updateWatchTimer(s, p => c.resolveProfileFolder(p), () => c.onPlaylistsFolderChanged());
+                    c.rebuildLayout();
+                }, { checked: s.showPlaylistsSection && s.playlistsExpanded });
+                plSecM.addItem('Export Active Playlist to Custom Folder (.fpl)...', () => {
+                    c.savePlaylistToFolder(plman.ActivePlaylist);
+                }, { disabled: activePl < 0 || c.playlistStore.rows.length === 0 });
+                plSecM.addItem('Set Custom Playlists Folder...', () => c.promptPlaylistsFolder());
+                plSecM.addItem('Refresh Playlists', () => {
+                    c.refreshPlaylistsSection(true);
+                    c.showHUDNotification('Playlists Refreshed');
+                });
+            });
 
             viewM.addSeparator();
             viewM.addSubMenu('Collapse / Expand', (cM) => {
@@ -6183,6 +6854,155 @@ class ContextMenuManager {
 
         return true;
     }
+
+    #showPlaylistsContextMenu(x, y, plHit) {
+        const c = this.#controller;
+        const s = c.settings;
+        const isShut = () => c.lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN;
+        const menu = new MenuBuilder(null, 1);
+
+        if (plHit.zone === 'row' && plHit.item) {
+            const item = plHit.item;
+            if (item.kind === 'internal' && item.plIndex >= 0) {
+                menu.addItem(`Switch to "${item.name}"`, () => {
+                    if (item.plIndex >= 0 && item.plIndex < plman.PlaylistCount) {
+                        plman.ActivePlaylist = item.plIndex;
+                    }
+                });
+                menu.addItem('Play Playlist', () => {
+                    if (item.plIndex >= 0 && item.plIndex < plman.PlaylistCount) {
+                        plman.ActivePlaylist = item.plIndex;
+                        if (plman.PlaylistItemCount(item.plIndex) > 0) {
+                            plman.ExecutePlaylistDefaultAction(item.plIndex, 0);
+                        }
+                    }
+                }, { disabled: item.count === 0 });
+                menu.addSeparator();
+                menu.addItem('Export Copy to Custom Folder (.fpl)...', () => {
+                    c.savePlaylistToFolder(item.plIndex);
+                }, { disabled: item.count === 0 });
+                menu.addItem('Rename Playlist...', () => {
+                    const next = GdiUtils.prompt('Enter new playlist name:', 'Rename Playlist', item.name);
+                    if (isShut() || next === null || !next.trim()) return;
+                    plman.RenamePlaylist(item.plIndex, next.trim());
+                }, { disabled: item.isLocked });
+                menu.addItem('Duplicate Playlist', () => {
+                    const handles = plman.GetPlaylistItems(item.plIndex);
+                    try {
+                        const dupIdx = plman.CreatePlaylist(plman.PlaylistCount, `${item.name} (Copy)`);
+                        if (dupIdx >= 0 && handles && handles.Count > 0) {
+                            plman.InsertPlaylistItems(dupIdx, 0, handles, false);
+                            plman.ActivePlaylist = dupIdx;
+                        }
+                    } finally {
+                        if (handles && typeof handles.Dispose === 'function') { try { handles.Dispose(); } catch {} }
+                    }
+                });
+                menu.addItem('Remove Playlist', () => {
+                    if (plman.PlaylistCount > 1) {
+                        plman.RemovePlaylistSwitch(item.plIndex);
+                    } else {
+                        plman.ClearPlaylist(item.plIndex);
+                    }
+                });
+                menu.addSeparator();
+            } else {
+                menu.addItem(`Load "${item.name}" into Playlist Tab`, () => c.loadDiskPlaylist(item, 'open'));
+                menu.addItem('Load & Play', () => c.loadDiskPlaylist(item, 'openAndPlay'));
+                menu.addItem('Load into Current Playlist (Replace)', () => c.loadDiskPlaylist(item, 'replaceCurrent'));
+                menu.addItem('Append to Current Playlist', () => c.loadDiskPlaylist(item, 'appendCurrent'));
+                if (item.kind === 'folder') {
+                    menu.addSeparator();
+                    menu.addItem('Rename File...', () => c.renameFolderPlaylist(item));
+                    menu.addItem('Delete File...', () => c.deleteFolderPlaylist(item));
+                }
+                menu.addSeparator();
+            }
+        }
+
+        menu.addItem('New Empty Playlist...', () => {
+            const name = GdiUtils.prompt('Enter name for new playlist:', 'New Playlist', 'New Playlist');
+            if (isShut() || name === null || !name.trim()) return;
+            const idx = plman.CreatePlaylist(plman.PlaylistCount, name.trim());
+            if (idx >= 0) plman.ActivePlaylist = idx;
+        });
+        menu.addItem('Export Active Playlist to Custom Folder (.fpl)...', () => {
+            c.savePlaylistToFolder(plman.ActivePlaylist);
+        }, { disabled: plman.ActivePlaylist < 0 || plman.PlaylistItemCount(plman.ActivePlaylist) === 0 });
+
+        menu.addSeparator();
+        menu.addSubMenu('Display', (dispM) => {
+            PlaylistsSectionEngine.FILTER_LABELS.forEach((lbl, i) => {
+                const fullLbl = i === 0 ? 'All (playlists-v2.0 + Custom Folder)' : (i === 1 ? 'Internal (playlists-v2.0) Only' : 'Custom Folder Only');
+                dispM.addItem(fullLbl, () => {
+                    s.playlistsFilterMode = i;
+                    c.sm.setNow('Playlist.PlaylistsFilterMode', i);
+                    c.playlistsSection.rebuildItems(i);
+                    c.rebuildLayout();
+                }, { radio: s.playlistsFilterMode === i });
+            });
+            dispM.addSeparator();
+            dispM.addItem('Single-Click Loads Folder Playlist', () => {
+                s.playlistsSingleClickLoad = !s.playlistsSingleClickLoad;
+                c.sm.setNow('Playlist.PlaylistsSingleClickLoad', s.playlistsSingleClickLoad);
+            }, { checked: s.playlistsSingleClickLoad });
+            dispM.addSubMenu('Max Visible Rows', (rowsM) => {
+                [3, 5, 8, 12].forEach(n => {
+                    rowsM.addItem(`${n} Rows`, () => {
+                        s.playlistsDrawerRows = n;
+                        c.sm.setNow('Playlist.PlaylistsDrawerRows', n);
+                        c.rebuildLayout();
+                    }, { radio: s.playlistsDrawerRows === n });
+                });
+            });
+        });
+
+        menu.addSubMenu('Monitored Sources', (srcM) => {
+            srcM.addItem('Monitor Internal Engine (profile\\playlists-v2.0)', () => {
+                s.playlistsMonitorInternal = !s.playlistsMonitorInternal;
+                c.sm.setNow('Playlist.PlaylistsMonitorInternal', s.playlistsMonitorInternal);
+                c.refreshPlaylistsSection(true);
+            }, { checked: s.playlistsMonitorInternal });
+            srcM.addSeparator();
+            const resolved = c.resolveProfileFolder(s.playlistsCustomFolder);
+            const shortPath = resolved
+                ? (resolved.length > 44 ? `...${resolved.substring(resolved.length - 41)}` : resolved)
+                : '(None set)';
+            srcM.addItem(`Custom Folder: ${shortPath}`, null, { disabled: true });
+            srcM.addItem('Set Custom Playlists Folder...', () => c.promptPlaylistsFolder());
+            srcM.addItem('Clear Custom Playlists Folder', () => {
+                s.playlistsCustomFolder = '';
+                c.sm.setNow('Playlist.PlaylistsCustomFolder', '');
+                c.refreshPlaylistsSection(true);
+            }, { disabled: !s.playlistsCustomFolder });
+            srcM.addItem('Include Subfolders', () => {
+                s.playlistsIncludeSubfolders = !s.playlistsIncludeSubfolders;
+                c.sm.setNow('Playlist.PlaylistsIncludeSubfolders', s.playlistsIncludeSubfolders);
+                c.refreshPlaylistsSection(true);
+            }, { checked: s.playlistsIncludeSubfolders, disabled: !s.playlistsCustomFolder });
+            srcM.addSeparator();
+            srcM.addItem('Auto-Monitor Sources', () => {
+                s.playlistsAutoMonitor = !s.playlistsAutoMonitor;
+                c.sm.setNow('Playlist.PlaylistsAutoMonitor', s.playlistsAutoMonitor);
+                c.playlistsSection.updateWatchTimer(s, p => c.resolveProfileFolder(p), () => c.onPlaylistsFolderChanged());
+            }, { checked: s.playlistsAutoMonitor });
+            srcM.addItem('Refresh Now', () => {
+                c.refreshPlaylistsSection(true);
+                c.showHUDNotification('Playlists Refreshed');
+            });
+        });
+
+        menu.addSeparator();
+        menu.addItem('Show Playlists Section', () => {
+            s.showPlaylistsSection = !s.showPlaylistsSection;
+            c.sm.setNow('Playlist.ShowPlaylistsSection', s.showPlaylistsSection);
+            c.playlistsSection.updateWatchTimer(s, p => c.resolveProfileFolder(p), () => c.onPlaylistsFolderChanged());
+            c.rebuildLayout();
+        }, { checked: s.showPlaylistsSection });
+
+        menu.track(x, y);
+        return true;
+    }
 }
 
 // ============================================================================================
@@ -6220,6 +7040,7 @@ class PlaylistOmniController {
     #lastCursorHit = null;
 
     #imgLoader = new AsyncImageLoader();
+    #pendingPlaylistLoads = new Map();
 
     customFolders = [];
     customFolderDepth = 2;
@@ -6247,6 +7068,7 @@ class PlaylistOmniController {
         this.themeManager = new ThemeManager();
         this.layoutMetrics = new LayoutMetrics();
         this.virtualList = new VirtualListEngine();
+        this.playlistsSection = new PlaylistsSectionEngine();
         this.dragDrop = new DragDropCoordinator();
         this.contextMenu = new ContextMenuManager(this);
 
@@ -6423,6 +7245,12 @@ class PlaylistOmniController {
 
             this.playlistStore.rebuild(this.settings);
             this.#lifecycle = PlaylistOmniController.LIFECYCLE.LIVE;
+            this.refreshPlaylistsSection(true);
+            this.playlistsSection.updateWatchTimer(
+                this.settings,
+                p => this.resolveProfileFolder(p),
+                () => this.onPlaylistsFolderChanged()
+            );
 
             if (fb.IsPlaying) {
                 this.playbackManager.isPaused = fb.IsPaused;
@@ -6495,7 +7323,7 @@ class PlaylistOmniController {
     }
 
     rebuildLayout() {
-        this.layoutMetrics.rebuild(this.settings, this.themeManager, this.compositor, this.textMeasurer);
+        this.layoutMetrics.rebuild(this.settings, this.themeManager, this.compositor, this.textMeasurer, this.playlistsSection);
         this.virtualList.clamp(this.playlistStore.flatNodes.length, this.layoutMetrics.rowH, this.layoutMetrics.listH);
         if (this.settings.crtMode) {
             const procInsets = ProceduralBezelEngine.getInsets(this.settings);
@@ -6506,6 +7334,289 @@ class PlaylistOmniController {
             this.bezelEngine.rebuildLayer(window.Width, window.Height);
         }
         this.requestRepaint();
+    }
+	
+	onPlaylistsFolderChanged() {
+        if (this.#lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
+        this.rebuildLayout();
+    }
+
+    refreshPlaylistsSection(forceScan = false) {
+        this.playlistsSection.refresh(this.settings, p => this.resolveProfileFolder(p), forceScan);
+        this.rebuildLayout();
+    }
+
+    promptPlaylistsFolder() {
+        const input = GdiUtils.prompt(
+            'Enter custom playlists folder path\n(Supports .fpl, .fplite, .m3u, .m3u8, .pls, .xspf, .asx, .wpl, .b4s, .mpcpl, .cue):',
+            'Set Custom Playlists Folder',
+            this.settings.playlistsCustomFolder || 'profile\\playlists'
+        );
+        if (this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN || input === null) return;
+        const cleaned = GdiUtils.sanitizePath(input);
+        if (!cleaned) return;
+        const resolved = this.resolveProfileFolder(cleaned);
+        if (!resolved) return;
+
+        if (!utils.IsDirectory(resolved)) {
+            if (typeof utils.CreateFolder === 'function') {
+                const createConfirm = GdiUtils.prompt(`Folder does not exist:\n${resolved}\n\nType YES to create it:`, 'Create Playlists Folder', 'YES');
+                if (this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN || createConfirm?.toUpperCase() !== 'YES') return;
+                if (!utils.CreateFolder(resolved)) {
+                    fb.ShowPopupMessage(`Could not create folder:\n${resolved}`, 'Custom Playlists Folder');
+                    return;
+                }
+            } else {
+                fb.ShowPopupMessage(`Folder does not exist:\n${resolved}`, 'Custom Playlists Folder');
+                return;
+            }
+        }
+
+        this.settings.playlistsCustomFolder = cleaned;
+        this.sm.setNow('Playlist.PlaylistsCustomFolder', cleaned);
+        this.refreshPlaylistsSection(true);
+        this.playlistsSection.updateWatchTimer(this.settings, p => this.resolveProfileFolder(p), () => this.onPlaylistsFolderChanged());
+        this.showHUDNotification('Custom Playlists Folder Set');
+    }
+
+    savePlaylistToFolder(plIdx) {
+        if (this.#lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE || plIdx < 0 || plIdx >= plman.PlaylistCount) return;
+
+        if (!this.settings.playlistsCustomFolder) {
+            this.promptPlaylistsFolder();
+            if (!this.settings.playlistsCustomFolder || this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN) return;
+        }
+
+        const resolvedDir = this.resolveProfileFolder(this.settings.playlistsCustomFolder);
+        if (!resolvedDir) return;
+        if (resolvedDir.toLowerCase() === PlaylistsSectionEngine.getInternalDir().toLowerCase()) {
+            fb.ShowPopupMessage('Cannot export .fpl files directly into profile\\playlists-v2.0.\nPlease choose a separate custom folder (e.g. profile\\playlists).', 'Export Playlist');
+            return;
+        }
+        if (resolvedDir.split(/[\\/]/).some(seg => seg.endsWith('.'))) {
+            fb.ShowPopupMessage('SaveAs requires no folder in the path ends with a period character.', 'Export Playlist');
+            return;
+        }
+
+        const handles = plman.GetPlaylistItems(plIdx);
+        if (!handles || handles.Count === 0) {
+            if (handles && typeof handles.Dispose === 'function') { try { handles.Dispose(); } catch {} }
+            this.showHUDNotification('Cannot export empty playlist');
+            return;
+        }
+
+        try {
+            if (!utils.IsDirectory(resolvedDir)) {
+                if (typeof utils.CreateFolder !== 'function' || !utils.CreateFolder(resolvedDir)) {
+                    fb.ShowPopupMessage(`Could not create folder:\n${resolvedDir}`, 'Export Playlist');
+                    return;
+                }
+            }
+
+            const rawName = plman.GetPlaylistName(plIdx) || 'Playlist';
+            const input = GdiUtils.prompt('Enter filename (saved as native .fpl):', 'Export Playlist to Custom Folder', rawName);
+            if (this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN || input === null) return;
+            let fileBase = input.trim().replace(/\.fpl$/i, '');
+            if (!fileBase) return;
+            try {
+                if (typeof utils.ReplaceIllegalChars === 'function') {
+                    fileBase = utils.ReplaceIllegalChars(fileBase, true).trim();
+                }
+            } catch {}
+            fileBase = fileBase.replace(/[\/\\:*?"<>|]/g, '_').trim();
+            if (!fileBase) return;
+
+            const sep = resolvedDir.endsWith('\\') ? '' : '\\';
+            const targetPath = `${resolvedDir}${sep}${fileBase}.fpl`;
+            if (utils.IsFile(targetPath)) {
+                const ov = GdiUtils.prompt(`Overwrite existing file?\n${targetPath}\n\nType YES to overwrite:`, 'Confirm Overwrite', 'YES');
+                if (this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN || ov?.toUpperCase() !== 'YES') return;
+            }
+
+            if (typeof handles.SaveAs !== 'function') {
+                fb.ShowPopupMessage('SaveAs requires SMP 64-bit.', 'Export Playlist');
+                return;
+            }
+            handles.SaveAs(targetPath);
+            this.refreshPlaylistsSection(true);
+            this.showHUDNotification(`Saved: ${fileBase}.fpl`);
+        } catch (e) {
+            Debug.log('PlaylistOmniController.savePlaylistToFolder', e);
+            fb.ShowPopupMessage(`Failed to export playlist:\n${e?.message || e}`, 'Export Playlist');
+        } finally {
+            if (typeof handles.Dispose === 'function') { try { handles.Dispose(); } catch {} }
+        }
+    }
+
+    loadDiskPlaylist(item, mode = 'open') {
+        if (!item?.path || !utils.IsFile(item.path) || this.#lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
+
+        if (mode === 'open' && item.loadedIndex >= 0 && item.loadedIndex < plman.PlaylistCount) {
+            plman.ActivePlaylist = item.loadedIndex;
+            return;
+        }
+        if (mode === 'openAndPlay' && item.loadedIndex >= 0 && item.loadedIndex < plman.PlaylistCount) {
+            plman.ActivePlaylist = item.loadedIndex;
+            if (plman.PlaylistItemCount(item.loadedIndex) > 0) {
+                plman.ExecutePlaylistDefaultAction(item.loadedIndex, 0);
+            }
+            return;
+        }
+
+        let targetPlGuid = '';
+        if ((mode === 'replaceCurrent' || mode === 'appendCurrent') && plman.ActivePlaylist >= 0 && typeof plman.GetGUID === 'function') {
+            try { targetPlGuid = plman.GetGUID(plman.ActivePlaylist) || ''; } catch {}
+        }
+
+        let locations = null;
+        if (item.ext === 'FPLITE') {
+            try {
+                locations = PlaylistsSectionEngine.parseFplitePaths(utils.ReadUTF8(item.path) || '');
+            } catch (e) {
+                Debug.log('PlaylistOmniController.parseFplite', e);
+                locations = [];
+            }
+        } else {
+            locations = [item.path];
+        }
+
+        if (!locations || locations.length === 0) {
+            this.showHUDNotification(`Empty playlist: ${item.name}`);
+            return;
+        }
+
+        if (typeof fb.AddLocationsAsync === 'function') {
+            try {
+                const taskId = fb.AddLocationsAsync(locations);
+                this.#pendingPlaylistLoads.set(taskId, {
+                    name: item.name,
+                    path: item.path,
+                    mode,
+                    targetPlGuid
+                });
+                this.showHUDNotification(`Loading: ${item.name}...`);
+                return;
+            } catch (e) {
+                Debug.log('PlaylistOmniController.loadDiskPlaylist.async', e);
+            }
+        }
+
+        try {
+            let plIdx = (mode === 'replaceCurrent' || mode === 'appendCurrent') ? plman.ActivePlaylist : plman.FindPlaylist(item.name);
+            if (plIdx < 0) plIdx = plman.CreatePlaylist(plman.PlaylistCount, item.name);
+            if (plIdx >= 0) {
+                if (mode !== 'appendCurrent') plman.ClearPlaylist(plIdx);
+                const base = (mode === 'appendCurrent') ? plman.PlaylistItemCount(plIdx) : 0;
+                plman.AddLocations(plIdx, locations, base === 0);
+                plman.ActivePlaylist = plIdx;
+            }
+        } catch (e) {
+            Debug.log('PlaylistOmniController.loadDiskPlaylist.fallback', e);
+        }
+    }
+
+    onLocationsAdded(taskId, handleList) {
+        const task = this.#pendingPlaylistLoads.get(taskId);
+        if (!task) return;
+        this.#pendingPlaylistLoads.delete(taskId);
+        if (this.#lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
+
+        if (!handleList || handleList.Count === 0) {
+            this.showHUDNotification(`Empty or unreadable: ${task.name}`);
+            return;
+        }
+
+        const isWriteLocked = (idx) => {
+            if (idx < 0) return true;
+            try {
+                if (typeof plman.IsAutoPlaylist === 'function' && plman.IsAutoPlaylist(idx)) return true;
+                if (typeof plman.GetPlaylistLockedActions === 'function') {
+                    const a = plman.GetPlaylistLockedActions(idx);
+                    return Array.isArray(a) && (a.includes('AddItems') || a.includes('RemoveItems'));
+                }
+                if (typeof plman.IsPlaylistLocked === 'function' && plman.IsPlaylistLocked(idx)) return true;
+            } catch {}
+            return false;
+        };
+
+        try {
+            let plIdx = -1;
+            if (task.mode === 'replaceCurrent' || task.mode === 'appendCurrent') {
+                if (task.targetPlGuid && typeof plman.FindByGUID === 'function') {
+                    plIdx = plman.FindByGUID(task.targetPlGuid);
+                }
+                if (plIdx < 0) plIdx = plman.ActivePlaylist;
+                if (plIdx < 0) plIdx = plman.CreatePlaylist(plman.PlaylistCount, task.name);
+                if (plIdx < 0 || isWriteLocked(plIdx)) {
+                    this.showHUDNotification('Target playlist is locked');
+                    return;
+                }
+                if (task.mode === 'replaceCurrent') plman.ClearPlaylist(plIdx);
+                const base = (task.mode === 'appendCurrent') ? plman.PlaylistItemCount(plIdx) : 0;
+                plman.InsertPlaylistItems(plIdx, base, handleList, false);
+                plman.ActivePlaylist = plIdx;
+                this.showHUDNotification(`${task.mode === 'appendCurrent' ? 'Appended' : 'Loaded'}: ${task.name}`);
+            } else {
+                const existing = plman.FindPlaylist(task.name);
+                if (existing >= 0 && !isWriteLocked(existing)) {
+                    plIdx = existing;
+                    plman.ClearPlaylist(plIdx);
+                } else {
+                    plIdx = plman.CreatePlaylist(plman.PlaylistCount, task.name);
+                }
+                if (plIdx < 0) return;
+                plman.InsertPlaylistItems(plIdx, 0, handleList, false);
+                plman.ActivePlaylist = plIdx;
+                if (task.mode === 'openAndPlay' && handleList.Count > 0) {
+                    plman.ExecutePlaylistDefaultAction(plIdx, 0);
+                }
+                this.showHUDNotification(`Loaded: ${task.name} (${handleList.Count})`);
+            }
+            this.refreshPlaylistsSection(false);
+        } catch (e) {
+            Debug.log('PlaylistOmniController.onLocationsAdded', e);
+        }
+    }
+
+    renameFolderPlaylist(item) {
+        if (!item?.path || !utils.IsFile(item.path) || typeof utils.RenamePath !== 'function') return;
+        const input = GdiUtils.prompt('Enter new playlist filename (without extension):', 'Rename Playlist File', item.name);
+        if (this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN || input === null) return;
+        let nextName = input.trim();
+        if (!nextName || nextName === item.name) return;
+        try {
+            if (typeof utils.ReplaceIllegalChars === 'function') nextName = utils.ReplaceIllegalChars(nextName, true).trim();
+        } catch {}
+        nextName = nextName.replace(/[\/\\:*?"<>|]/g, '_').trim();
+        if (!nextName) return;
+
+        const dir = item.path.substring(0, item.path.lastIndexOf('\\') + 1);
+        const ext = item.path.substring(item.path.lastIndexOf('.'));
+        const nextPath = `${dir}${nextName}${ext}`;
+        if (utils.IsFile(nextPath)) {
+            fb.ShowPopupMessage(`A file named "${nextName}${ext}" already exists.`, 'Rename Playlist File');
+            return;
+        }
+        if (utils.RenamePath(item.path, nextPath)) {
+            if (this.playlistsSection.selectedFolderPath === item.path) {
+                this.playlistsSection.selectedFolderPath = nextPath;
+            }
+            this.refreshPlaylistsSection(true);
+            this.showHUDNotification(`Renamed to ${nextName}${ext}`);
+        }
+    }
+
+    deleteFolderPlaylist(item) {
+        if (!item?.path || !utils.IsFile(item.path) || typeof utils.RemovePath !== 'function') return;
+        const confirm = GdiUtils.prompt(`Type DELETE to permanently delete:\n${item.path}`, 'Delete Playlist File', '');
+        if (this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN || confirm?.toUpperCase() !== 'DELETE') return;
+        if (utils.RemovePath(item.path) > 0) {
+            if (this.playlistsSection.selectedFolderPath === item.path) {
+                this.playlistsSection.selectedFolderPath = '';
+            }
+            this.refreshPlaylistsSection(true);
+            this.showHUDNotification(`Deleted: ${item.name}`);
+        }
     }
 
     #getSliderMeta(target) {
@@ -7101,6 +8212,8 @@ class PlaylistOmniController {
             this.applyStyle();
             this.compositor.invalidateComposite();
             this.playlistStore.buildFlatNodes(this.settings.showAlbumHeaders);
+            this.refreshPlaylistsSection(true);
+            this.playlistsSection.updateWatchTimer(this.settings, p => this.resolveProfileFolder(p), () => this.onPlaylistsFolderChanged());
             this.virtualList.clamp(this.playlistStore.flatNodes.length, this.layoutMetrics.rowH, this.layoutMetrics.listH);
             this.requestRepaint();
             if (!fb.IsPlaying) this.restoreLastAlbum();
@@ -7157,12 +8270,13 @@ class PlaylistOmniController {
                 this.applyStyle();
             } else if (sizeChanged) {
                 this.compositor.invalidate(this.compositor.lastFolderPath);
-                this.layoutMetrics.rebuild(this.settings, this.themeManager, this.compositor, this.textMeasurer);
+                this.layoutMetrics.rebuild(this.settings, this.themeManager, this.compositor, this.textMeasurer, this.playlistsSection);
                 this.virtualList.clamp(this.playlistStore.flatNodes.length, this.layoutMetrics.rowH, this.layoutMetrics.listH);
             }
         }
 
         this.playbackManager.resumeIfNeeded();
+        this.playlistsSection.resumeWatchIfNeeded();
 
         const lm         = this.layoutMetrics;
         const crtPal     = CrtOverlayEngine.getPhosphor(this.settings);
@@ -7254,16 +8368,22 @@ class PlaylistOmniController {
                 }
             };
 
-            // 1. Margins around padding (sides and bottom; top is covered flush by header)
-            if (lm.viewX > 0 || lm.viewRight < ww || lm.viewBottom < wh) {
+            // 1. Margins around padding (top, sides and bottom)
+            if (lm.viewX > 0 || lm.viewY > bT || lm.viewRight < ww || lm.viewBottom < wh) {
+                drawMarginStrip(lm.viewX, bT, lm.viewW, Math.max(0, lm.viewY - bT));
                 drawMarginStrip(0, lm.viewBottom, ww, wh - lm.viewBottom);
                 drawMarginStrip(0, bT, lm.viewX, Math.max(0, wh - bT - bB));
                 drawMarginStrip(lm.viewRight, bT, Math.max(0, ww - lm.viewRight), Math.max(0, wh - bT - bB));
             }
 
-            // 2. Header Background (seamlessly fills from top edge / inner border down through the header)
-            const headerTop = bT;
-            const totalHeaderH = (lm.viewY + lm.headerH) - headerTop;
+            // 2. Playlists Section (Top)
+            if (this.settings.showPlaylistsSection) {
+                this.playlistsSection.draw(gr, lm, this.themeManager, this.textMeasurer, this.settings, this.compositor, this.playbackManager);
+            }
+
+            // 3. Now Playing Header Background
+            const headerTop = lm.headerTop;
+            const totalHeaderH = lm.headerH;
 
             const isArtOrDyn = this.themeManager.needsBlurBg(this.settings) || this.themeManager.needsColours(this.settings);
             if (crtPal) {
@@ -7322,7 +8442,7 @@ class PlaylistOmniController {
     #drawHeaderContent(gr) {
         const lm = this.layoutMetrics;
         const crtPal = CrtOverlayEngine.getPhosphor(this.settings);
-        const vx = lm.viewX, vy = lm.viewY, vw = lm.viewW, vRight = lm.viewRight, hdrH = lm.headerH;
+        const vx = lm.viewX, vy = lm.headerTop, vw = lm.viewW, vRight = lm.viewRight, hdrH = lm.headerH;
         const np = fb.GetNowPlaying() || (this.playlistStore.headerMeta ? { _fakeMeta: true, ...this.playlistStore.headerMeta } : null);
         const getMetaVal = (key) => {
             if (!np) return '';
@@ -7482,6 +8602,7 @@ class PlaylistOmniController {
             if (dpiChanged) this.#pendingDpiChange = true;
             this.#wasHidden = true;
             this.playbackManager.markHidden();
+            this.playlistsSection.markHidden();
             return;
         }
 
@@ -7494,6 +8615,7 @@ class PlaylistOmniController {
             }
             this.#wasHidden = true;
             this.playbackManager.markHidden();
+            this.playlistsSection.markHidden();
             return;
         }
 
@@ -7535,11 +8657,50 @@ class PlaylistOmniController {
             return;
         }
 
-        if (y >= lm.viewY && y < lm.listTop && x >= lm.viewX && x < lm.viewRight) {
+        if (y >= lm.headerTop && y < lm.headerTop + lm.headerH && x >= lm.viewX && x < lm.viewRight) {
             if (x >= lm.viewRight - GdiUtils.scale(24) - GdiUtils.scale(8)) {
                 this.settings.headerCollapsed = !this.settings.headerCollapsed;
                 this.sm.setNow(SettingsManager.PROPERTY_KEYS.HDR_COLLAPSED, this.settings.headerCollapsed);
                 this.rebuildLayout();
+            }
+            return;
+        }
+
+        const plHit = this.playlistsSection.hitTest(x, y, lm);
+        if (plHit) {
+            if (plHit.zone === 'toggle') {
+                this.settings.playlistsExpanded = !this.settings.playlistsExpanded;
+                this.sm.setNow('Playlist.PlaylistsExpanded', this.settings.playlistsExpanded);
+                this.playlistsSection.updateWatchTimer(this.settings, p => this.resolveProfileFolder(p), () => this.onPlaylistsFolderChanged());
+                this.rebuildLayout();
+            } else if (plHit.zone === 'filter') {
+                this.settings.playlistsFilterMode = ((this.settings.playlistsFilterMode | 0) + 1) % 3;
+                this.sm.setNow('Playlist.PlaylistsFilterMode', this.settings.playlistsFilterMode);
+                this.playlistsSection.rebuildItems(this.settings.playlistsFilterMode);
+                this.rebuildLayout();
+            } else if (plHit.zone === 'save') {
+                this.savePlaylistToFolder(plman.ActivePlaylist);
+            } else if (plHit.zone === 'refresh') {
+                this.refreshPlaylistsSection(true);
+                this.showHUDNotification('Playlists Refreshed');
+            } else if (plHit.zone === 'scrollbar') {
+                this.playlistsSection.draggingSB = true;
+                this.playlistsSection.sbY = y;
+                this.playlistsSection.sbStartRow = this.playlistsSection.scrollRow;
+            } else if (plHit.zone === 'row' && plHit.item) {
+                const item = plHit.item;
+                if (item.kind === 'internal' && item.plIndex >= 0 && item.plIndex < plman.PlaylistCount) {
+                    this.playlistsSection.selectedFolderPath = '';
+                    plman.ActivePlaylist = item.plIndex;
+                } else {
+                    this.playlistsSection.selectedFolderPath = item.path || '';
+                    if (this.settings.playlistsSingleClickLoad) {
+                        this.loadDiskPlaylist(item, 'open');
+                    } else if (item.loadedIndex >= 0 && item.loadedIndex < plman.PlaylistCount) {
+                        plman.ActivePlaylist = item.loadedIndex;
+                    }
+                    this.requestRepaint();
+                }
             }
             return;
         }
@@ -7636,6 +8797,10 @@ class PlaylistOmniController {
 
     onMouseLbtnUp(x, y) {
         if (this.#lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
+        if (this.playlistsSection.draggingSB) {
+            this.playlistsSection.draggingSB = false;
+            return;
+        }
         if (this.virtualList.draggingSB) {
             this.virtualList.draggingSB = false;
             this.#pendingRatingClick = null;
@@ -7668,10 +8833,26 @@ class PlaylistOmniController {
             return;
         }
 
-        if (y >= lm.viewY && y < lm.listTop && x >= lm.viewX && x < lm.viewRight) {
+        if (y >= lm.headerTop && y < lm.headerTop + lm.headerH && x >= lm.viewX && x < lm.viewRight) {
             this.settings.headerCollapsed = !this.settings.headerCollapsed;
             this.sm.setNow(SettingsManager.PROPERTY_KEYS.HDR_COLLAPSED, this.settings.headerCollapsed);
             this.rebuildLayout();
+            return;
+        }
+
+        const plHit = this.playlistsSection.hitTest(x, y, lm);
+        if (plHit) {
+            if (plHit.zone === 'row' && plHit.item) {
+                const item = plHit.item;
+                if (item.kind === 'internal' && item.plIndex >= 0 && item.plIndex < plman.PlaylistCount) {
+                    plman.ActivePlaylist = item.plIndex;
+                    if (plman.PlaylistItemCount(item.plIndex) > 0) {
+                        plman.ExecutePlaylistDefaultAction(item.plIndex, 0);
+                    }
+                } else {
+                    this.loadDiskPlaylist(item, 'openAndPlay');
+                }
+            }
             return;
         }
 
@@ -7720,7 +8901,40 @@ class PlaylistOmniController {
             return;
         }
 
-        const hovered = (y >= lm.viewY && y < lm.listTop && x >= lm.viewX && x < lm.viewRight);
+        if (this.playlistsSection.draggingSB) {
+            if (mask !== undefined && !(mask & 1)) {
+                this.playlistsSection.draggingSB = false;
+            } else {
+                const maxRow = Math.max(0, this.playlistsSection.items.length - lm.plVisibleRows);
+                const thumbH = Math.max(GdiUtils.scale(16), Math.floor((lm.plDrawerH * lm.plVisibleRows) / Math.max(1, this.playlistsSection.items.length)));
+                const div = Math.max(1, lm.plDrawerH - thumbH);
+                this.playlistsSection.scrollRow = Math.round(this.playlistsSection.sbStartRow + ((y - this.playlistsSection.sbY) * maxRow) / div);
+                this.playlistsSection.clampScroll(lm.plVisibleRows);
+                this.requestRepaint();
+                return;
+            }
+        }
+
+        const plHit = this.playlistsSection.hitTest(x, y, lm);
+        const nextZone = plHit ? plHit.zone : '';
+        const nextRow = (plHit && plHit.zone === 'row') ? plHit.index : -1;
+        if (nextZone !== this.playlistsSection.hoveredZone || nextRow !== this.playlistsSection.hoveredRowIdx) {
+            this.playlistsSection.hoveredZone = nextZone;
+            this.playlistsSection.hoveredRowIdx = nextRow;
+            this.requestRepaint();
+        }
+        if (plHit) {
+            this.#lastCursorX = x;
+            this.#lastCursorY = y;
+            if (this.virtualList.headerHovered) {
+                this.virtualList.headerHovered = false;
+                this.requestRepaint();
+            }
+            window.SetCursor((plHit.zone === 'row' || plHit.zone === 'filter' || plHit.zone === 'save' || plHit.zone === 'refresh' || plHit.zone === 'toggle') ? IDC_HAND : IDC_ARROW);
+            return;
+        }
+
+        const hovered = (y >= lm.headerTop && y < lm.headerTop + lm.headerH && x >= lm.viewX && x < lm.viewRight);
         if (hovered !== this.virtualList.headerHovered) {
             this.virtualList.headerHovered = hovered;
             this.requestRepaint();
@@ -7736,15 +8950,23 @@ class PlaylistOmniController {
 
     onMouseLeave() {
         this.virtualList.draggingSB = false;
+        this.playlistsSection.draggingSB = false;
         this.#pendingRatingClick = null;
         this.#lastCursorX = -1;
         this.#lastCursorY = -1;
         this.#lastCursorHit = null;
         window.SetCursor(IDC_ARROW);
+        let dirty = false;
         if (this.virtualList.headerHovered) {
             this.virtualList.headerHovered = false;
-            this.requestRepaint();
+            dirty = true;
         }
+        if (this.playlistsSection.hoveredZone || this.playlistsSection.hoveredRowIdx !== -1) {
+            this.playlistsSection.hoveredZone = '';
+            this.playlistsSection.hoveredRowIdx = -1;
+            dirty = true;
+        }
+        if (dirty) this.requestRepaint();
     }
 
     onMouseWheel(s) {
@@ -7752,6 +8974,16 @@ class PlaylistOmniController {
         if (!Number.isFinite(s) || s === 0) return false;
         if (this.themeManager.activeSlider) {
             return this.#adjustActiveSlider(s > 0 ? 1 : -1);
+        }
+        if (this.settings.showPlaylistsSection && this.settings.playlistsExpanded &&
+            this.layoutMetrics.plDrawerH > 0 &&
+            this.#lastCursorX >= this.layoutMetrics.viewX && this.#lastCursorX < this.layoutMetrics.viewRight &&
+            this.#lastCursorY >= this.layoutMetrics.plDrawerTop &&
+            this.#lastCursorY < this.layoutMetrics.plDrawerTop + this.layoutMetrics.plDrawerH) {
+            this.playlistsSection.scrollRow += (s > 0 ? -1 : 1);
+            this.playlistsSection.clampScroll(this.layoutMetrics.plVisibleRows);
+            this.requestRepaint();
+            return true;
         }
         this.virtualList.scroll -= s * this.layoutMetrics.rowH * 3;
         this.virtualList.clamp(this.playlistStore.flatNodes.length, this.layoutMetrics.rowH, this.layoutMetrics.listH);
@@ -7932,8 +9164,12 @@ class PlaylistOmniController {
 
     onFocus(focused) {
         if (this.#lifecycle === PlaylistOmniController.LIFECYCLE.SHUTDOWN) return;
-        if (!focused) this.virtualList.keyboardIndex = -1;
-        else this.virtualList.restoreSelection(this.playlistStore);
+        if (!focused) {
+            this.virtualList.keyboardIndex = -1;
+        } else {
+            this.virtualList.restoreSelection(this.playlistStore);
+            this.playlistsSection.resumeWatchIfNeeded();
+        }
         this.requestRepaint();
     }
 
@@ -7960,6 +9196,7 @@ class PlaylistOmniController {
             this.virtualList.ensureVisibleTrack(this.playlistStore.playingIndex, this.playlistStore, this.layoutMetrics);
         }
         this.playbackManager.startTimers(this.settings, () => this.onFlashTick(), () => this.onClockTick());
+		this.refreshPlaylistsSection(false);
         this.requestRepaint();
     }
 
@@ -7970,6 +9207,7 @@ class PlaylistOmniController {
         if (reason !== 2) {
             this.restoreLastAlbum();
             this.markDataDirty(20);
+            this.refreshPlaylistsSection(false);
         }
         this.requestRepaint();
     }
@@ -7997,6 +9235,7 @@ class PlaylistOmniController {
         }
         this.virtualList.scroll = 0;
         this.markDataDirty();
+        this.refreshPlaylistsSection(false);
     }
 
     onPlaybackQueueChanged() {
@@ -8443,6 +9682,7 @@ class PlaylistOmniController {
         this.#expectedAsyncRawPath = '';
         this.#pendingRatingClick = null;
         this.#imgLoader.clear();
+        this.#pendingPlaylistLoads.clear();
 
         if (this.#initTimer)        { window.ClearTimeout(this.#initTimer);        this.#initTimer = null; }
         if (this.#repaintTimer)     { window.ClearTimeout(this.#repaintTimer);     this.#repaintTimer = null; }
@@ -8455,6 +9695,7 @@ class PlaylistOmniController {
         this.procBezel.dispose();
         this.bezelEngine.dispose();
         this.virtualList.dispose();
+		this.playlistsSection.dispose();
         this.compositor.dispose();
         this.fontRegistry.dispose();
         this.textMeasurer.dispose();
@@ -8668,21 +9909,30 @@ function on_playlist_items_added(p) {
         app.playlistStore.focusSticky = false;
         app.markDataDirty(20);
     }
+    app.refreshPlaylistsSection(false);
 }
 
 function on_playlist_items_removed(p) {
     if (app.lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
     if (p === plman.ActivePlaylist) app.markDataDirty(10);
+    app.refreshPlaylistsSection(false);
 }
 
 function on_playlist_items_reordered(p) {
     if (app.lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
     if (p === plman.ActivePlaylist) app.markDataDirty(10);
+    app.refreshPlaylistsSection(false);
 }
 
 function on_playlists_changed() {
     if (app.lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
+    app.refreshPlaylistsSection(false);
     app.markDataDirty(20);
+}
+
+function on_locations_added(task_id, handle_list) {
+    if (app.lifecycle !== PlaylistOmniController.LIFECYCLE.LIVE) return;
+    app.onLocationsAdded(task_id, handle_list);
 }
 
 function on_playlist_items_selection_change() {
