@@ -234,7 +234,7 @@ bug fix's
 ---
 
 <details>
-<summary><strong>Library and Playlist Scripts</strong> — Updated 01 Jan 2027 V2.8</summary>
+<summary><strong>Library and Playlist Scripts</strong> — Updated 01 Jan 2027 V2.8 added playlist tab and fixed library making playlists</summary>
 
 ### Update Overview
 SMP_64_Library_Omni.js <br>
