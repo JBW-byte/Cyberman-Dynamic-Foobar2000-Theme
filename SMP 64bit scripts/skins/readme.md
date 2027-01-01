@@ -234,13 +234,13 @@ bug fix's
 ---
 
 <details>
-<summary><strong>Library and Playlist Scripts</strong> — Updated 23 Dec 2026 V2.7</summary>
+<summary><strong>Library and Playlist Scripts</strong> — Updated 01 Jan 2027 V2.8</summary>
 
 ### Update Overview
 SMP_64_Library_Omni.js <br>
 SMP_64_PlayList_Omni.js
 
-Experimental Library and Playlist scripts, covers most basic features and custom additions. No plans to expand these any further, covers my needs, a lot of other options available.
+Experimental Library and Playlist scripts, covers most basic features and custom additions. A lot of other options available like Libnary-Tree or Atlas Tree.
 
 </details> 
 
